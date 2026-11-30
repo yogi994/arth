@@ -1,0 +1,141 @@
+import { useState } from 'react'
+import { assetXirr, inr, totals } from '../engine/finance'
+import { ASSET_META, LOAN_LABEL } from '../types'
+import type { AppState, Asset, AssetType, CashFlow, Loan, LoanType } from '../types'
+import { Empty, Field, Num, Sheet, today, uid } from './common'
+
+type Update = (fn: (s: AppState) => AppState) => void
+
+const ASSET_TYPES = Object.keys(ASSET_META) as AssetType[]
+const LOAN_TYPES = Object.keys(LOAN_LABEL) as LoanType[]
+
+function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onSave: (a: Asset) => void; onDelete?: () => void; onClose: () => void }) {
+  const [a, setA] = useState<Asset>(initial)
+  const set = (p: Partial<Asset>) => setA(x => ({ ...x, ...p }))
+  const isDeposit = a.type === 'fd' || a.type === 'rd' || a.type === 'savings'
+  const flows = a.flows ?? []
+  const setFlow = (i: number, f: Partial<CashFlow>) => set({ flows: flows.map((x, j) => (j === i ? { ...x, ...f } : x)) })
+  return (
+    <Sheet title={initial.name ? 'Edit asset' : 'Add asset'} onClose={onClose}>
+      <form className="form" onSubmit={e => { e.preventDefault(); if (a.name.trim()) onSave({ ...a, updatedAt: today() }) }}>
+        <Field label="Type">
+          <select value={a.type} onChange={e => set({ type: e.target.value as AssetType })}>
+            {ASSET_TYPES.map(t => <option key={t} value={t}>{ASSET_META[t].label}</option>)}
+          </select>
+        </Field>
+        <Field label="Name" hint="e.g. HDFC Savings, Parag Parikh Flexi Cap, Zerodha stocks, Flat in Pune">
+          <input value={a.name} onChange={e => set({ name: e.target.value })} required />
+        </Field>
+        <Field label="Current value (₹)"><Num value={a.value} onChange={v => set({ value: v })} /></Field>
+        <Field label="Total invested (₹)" hint="Optional. Shows simple gain."><Num value={a.invested} onChange={v => set({ invested: v })} /></Field>
+        {isDeposit && <Field label="Interest rate"><Num value={a.rate} onChange={v => set({ rate: v })} suffix="%" /></Field>}
+        {(a.type === 'fd' || a.type === 'rd' || a.type === 'sgb') && (
+          <Field label="Maturity date"><input type="date" value={a.maturityDate ?? ''} onChange={e => set({ maturityDate: e.target.value })} /></Field>
+        )}
+        {!isDeposit && (
+          <details className="flows" open={flows.length > 0}>
+            <summary>Investments by date (for XIRR)</summary>
+            <p className="field-hint">Add each purchase or SIP as a negative amount and each withdrawal as positive. Imports will fill this automatically later.</p>
+            {flows.map((f, i) => (
+              <div key={i} className="row gap">
+                <input type="date" value={f.date} onChange={e => setFlow(i, { date: e.target.value })} />
+                <Num value={f.amount} onChange={v => setFlow(i, { amount: v })} placeholder="-10000" />
+                <button type="button" className="link bad" onClick={() => set({ flows: flows.filter((_, j) => j !== i) })} aria-label="Remove">✕</button>
+              </div>
+            ))}
+            <button type="button" className="link" onClick={() => set({ flows: [...flows, { date: today(), amount: 0 }] })}>+ Add entry</button>
+          </details>
+        )}
+        <div className="row gap end">
+          {onDelete && <button type="button" className="danger" onClick={onDelete}>Delete</button>}
+          <button className="primary">Save</button>
+        </div>
+      </form>
+    </Sheet>
+  )
+}
+
+function LoanForm({ initial, onSave, onDelete, onClose }: { initial: Loan; onSave: (l: Loan) => void; onDelete?: () => void; onClose: () => void }) {
+  const [l, setL] = useState<Loan>(initial)
+  const set = (p: Partial<Loan>) => setL(x => ({ ...x, ...p }))
+  return (
+    <Sheet title={initial.name ? 'Edit loan' : 'Add loan'} onClose={onClose}>
+      <form className="form" onSubmit={e => { e.preventDefault(); if (l.name.trim()) onSave({ ...l, updatedAt: today() }) }}>
+        <Field label="Type">
+          <select value={l.type} onChange={e => set({ type: e.target.value as LoanType })}>
+            {LOAN_TYPES.map(t => <option key={t} value={t}>{LOAN_LABEL[t]}</option>)}
+          </select>
+        </Field>
+        <Field label="Name" hint="e.g. SBI Home Loan, HDFC Credit Card"><input value={l.name} onChange={e => set({ name: e.target.value })} required /></Field>
+        <Field label="Outstanding (₹)"><Num value={l.outstanding} onChange={v => set({ outstanding: v })} /></Field>
+        <Field label="Interest rate (yearly)"><Num value={l.rate} onChange={v => set({ rate: v })} suffix="%" /></Field>
+        <Field label="EMI (₹ per month)" hint={l.type === 'credit_card' ? 'Amount you pay each month' : undefined}><Num value={l.emi} onChange={v => set({ emi: v })} /></Field>
+        <Field label="Months left"><Num value={l.monthsLeft} onChange={v => set({ monthsLeft: v })} /></Field>
+        <Field label="Prepayment penalty" hint="Floating-rate home loans usually have none."><Num value={l.prepayPenaltyPct} onChange={v => set({ prepayPenaltyPct: v })} suffix="%" /></Field>
+        <div className="row gap end">
+          {onDelete && <button type="button" className="danger" onClick={onDelete}>Delete</button>}
+          <button className="primary">Save</button>
+        </div>
+      </form>
+    </Sheet>
+  )
+}
+
+export function Holdings({ s, update }: { s: AppState; update: Update }) {
+  const [editA, setEditA] = useState<Asset | null>(null)
+  const [editL, setEditL] = useState<Loan | null>(null)
+  const t = totals(s)
+  const newAsset = (): Asset => ({ id: uid(), type: 'savings', name: '', value: 0, updatedAt: today(), source: 'manual' })
+  const newLoan = (): Loan => ({ id: uid(), type: 'home', name: '', outstanding: 0, rate: 0, emi: 0, monthsLeft: 0, updatedAt: today() })
+  const saveA = (a: Asset) => { update(x => ({ ...x, assets: x.assets.some(y => y.id === a.id) ? x.assets.map(y => (y.id === a.id ? a : y)) : [...x.assets, a] })); setEditA(null) }
+  const saveL = (l: Loan) => { update(x => ({ ...x, loans: x.loans.some(y => y.id === l.id) ? x.loans.map(y => (y.id === l.id ? l : y)) : [...x.loans, l] })); setEditL(null) }
+
+  const grouped = [...s.assets].sort((a, b) => ASSET_TYPES.indexOf(a.type) - ASSET_TYPES.indexOf(b.type) || b.value - a.value)
+
+  return (
+    <div className="stack">
+      <section className="card">
+        <div className="row split"><h3>Assets · {inr(t.assets)}</h3><button className="primary sm" onClick={() => setEditA(newAsset())}>+ Add</button></div>
+        {grouped.length === 0 ? <Empty title="No assets yet" body="Add bank balances, FDs, mutual funds, stocks, gold, property and crypto." /> : (
+          <ul className="list">
+            {grouped.map(a => {
+              const xr = assetXirr(a)
+              const gain = a.invested ? a.value - a.invested : null
+              return (
+                <li key={a.id} onClick={() => setEditA(a)} className="tap">
+                  <div><b>{a.name}</b><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}</span></div>
+                  <div className="right">
+                    <b>{inr(a.value)}</b>
+                    <span className="small">
+                      {xr !== null ? <span className={xr >= 0 ? 'good' : 'bad'}>XIRR {xr.toFixed(1)}%</span>
+                        : gain !== null ? <span className={gain >= 0 ? 'good' : 'bad'}>{gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}</span> : <span className="muted">{a.updatedAt}</span>}
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="row split"><h3>Loans · {inr(t.loans)}</h3><button className="primary sm" onClick={() => setEditL(newLoan())}>+ Add</button></div>
+        {s.loans.length === 0 ? <Empty title="No loans" body="Add home, car, personal, education loans and credit card dues." /> : (
+          <ul className="list">
+            {s.loans.map(l => (
+              <li key={l.id} onClick={() => setEditL(l)} className="tap">
+                <div><b>{l.name}</b><span className="muted small">{LOAN_LABEL[l.type]} · {l.rate}% · EMI {inr(l.emi)}</span></div>
+                <div className="right"><b className="bad">{inr(l.outstanding)}</b><span className="muted small">{l.monthsLeft ? `${l.monthsLeft} months left` : ''}</span></div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {editA && <AssetForm initial={editA} onClose={() => setEditA(null)} onSave={saveA}
+        onDelete={s.assets.some(x => x.id === editA.id) ? () => { update(x => ({ ...x, assets: x.assets.filter(y => y.id !== editA.id) })); setEditA(null) } : undefined} />}
+      {editL && <LoanForm initial={editL} onClose={() => setEditL(null)} onSave={saveL}
+        onDelete={s.loans.some(x => x.id === editL.id) ? () => { update(x => ({ ...x, loans: x.loans.filter(y => y.id !== editL.id) })); setEditL(null) } : undefined} />}
+    </div>
+  )
+}
