@@ -1,5 +1,6 @@
 // Encrypted on-device storage. Data is encrypted with AES-256-GCM using a key derived
 // from the user's passcode (PBKDF2-SHA256). Nothing is ever sent to a server.
+import { migrate } from '../types'
 import type { AppState } from '../types'
 
 const DB = 'arth', STORE = 'kv', KEY = 'vault'
@@ -119,7 +120,7 @@ async function seal(state: AppState, key: CryptoKey, salt: Uint8Array): Promise<
 async function open(sealed: Sealed, key: CryptoKey): Promise<AppState> {
   try {
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(sealed.iv) as BufferSource }, key, unb64(sealed.data) as BufferSource)
-    return JSON.parse(new TextDecoder().decode(plain))
+    return migrate(JSON.parse(new TextDecoder().decode(plain)))
   } catch {
     throw new Error('Wrong passcode')
   }

@@ -1,3 +1,5 @@
+import type { Txn } from './engine/statement'
+
 export type AssetType =
   | 'savings' | 'fd' | 'rd' | 'liquid_fund'
   | 'stock' | 'equity_mf' | 'debt_mf'
@@ -65,7 +67,21 @@ export interface AppState {
   loans: Loan[]
   goals: Goal[]
   snapshots: Snapshot[]
+  transactions: Txn[]          // imported from bank statements
+  statements: StatementImport[]
 }
+
+export interface StatementImport {
+  id: string
+  account: string             // e.g. "HDFC Bank"
+  fileName: string
+  from: string; to: string
+  count: number
+  importedAt: string
+}
+
+/** Fills fields added after version 1 shipped, so older vaults and backups keep working. */
+export const migrate = (s: AppState): AppState => ({ ...s, transactions: s.transactions ?? [], statements: s.statements ?? [] })
 
 export const ASSET_META: Record<AssetType, { label: string; cls: AssetClass; liquid: boolean }> = {
   savings: { label: 'Savings account', cls: 'cash', liquid: true },
@@ -99,5 +115,5 @@ export const emptyState = (): AppState => ({
     incomeStable: true, hasHealthInsurance: true, hasTermInsurance: false,
     taxRegime: 'new', taxSlabPct: 30,
   },
-  assets: [], loans: [], goals: [], snapshots: [],
+  assets: [], loans: [], goals: [], snapshots: [], transactions: [], statements: [],
 })

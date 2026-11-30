@@ -3,6 +3,7 @@ import { assetXirr, inr, totals } from '../engine/finance'
 import { ASSET_META, LOAN_LABEL } from '../types'
 import type { AppState, Asset, AssetType, CashFlow, Loan, LoanType } from '../types'
 import { Empty, Field, Num, Sheet, today, uid } from './common'
+import { ImportStatement } from './Import'
 
 type Update = (fn: (s: AppState) => AppState) => void
 
@@ -84,6 +85,7 @@ function LoanForm({ initial, onSave, onDelete, onClose }: { initial: Loan; onSav
 export function Holdings({ s, update }: { s: AppState; update: Update }) {
   const [editA, setEditA] = useState<Asset | null>(null)
   const [editL, setEditL] = useState<Loan | null>(null)
+  const [importing, setImporting] = useState(false)
   const t = totals(s)
   const newAsset = (): Asset => ({ id: uid(), type: 'savings', name: '', value: 0, updatedAt: today(), source: 'manual' })
   const newLoan = (): Loan => ({ id: uid(), type: 'home', name: '', outstanding: 0, rate: 0, emi: 0, monthsLeft: 0, updatedAt: today() })
@@ -132,6 +134,26 @@ export function Holdings({ s, update }: { s: AppState; update: Update }) {
         )}
       </section>
 
+      <section className="card">
+        <div className="row split"><h3>Bank statements</h3><button className="primary sm" onClick={() => setImporting(true)}>Import</button></div>
+        {s.statements.length === 0 ? (
+          <p className="small muted">Import a PDF, Excel or CSV statement to update your balance and work out your real monthly income and spending. It's read on this device only.</p>
+        ) : (
+          <ul className="list">
+            {[...s.statements].reverse().map(st => (
+              <li key={st.id}>
+                <div><b>{st.account}</b><span className="muted small">{st.from} → {st.to} · {st.count} transactions</span></div>
+                <div className="right">
+                  <button className="link bad small" aria-label={`Remove ${st.account} statement`}
+                    onClick={() => update(x => ({ ...x, statements: x.statements.filter(y => y.id !== st.id), transactions: x.transactions.filter(y => y.importId !== st.id) }))}>Remove</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {importing && <ImportStatement s={s} update={update} onClose={() => setImporting(false)} />}
       {editA && <AssetForm initial={editA} onClose={() => setEditA(null)} onSave={saveA}
         onDelete={s.assets.some(x => x.id === editA.id) ? () => { update(x => ({ ...x, assets: x.assets.filter(y => y.id !== editA.id) })); setEditA(null) } : undefined} />}
       {editL && <LoanForm initial={editL} onClose={() => setEditL(null)} onSave={saveL}

@@ -1,4 +1,5 @@
 import { emergencyFund, inr, monthlySurplus, portfolioXirr, rankLoans, totals } from '../engine/finance'
+import { CATEGORY_META, summarize } from '../engine/statement'
 import type { AppState } from '../types'
 import { Bar, colorAt, Donut, Empty } from './common'
 
@@ -16,6 +17,32 @@ function Trend({ s }: { s: AppState }) {
       <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden><polyline points={d} fill="none" stroke="var(--accent)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" /></svg>
       <span className={change >= 0 ? 'good' : 'bad'}>{change >= 0 ? '▲' : '▼'} {inr(Math.abs(change))} since {pts[0].date}</span>
     </div>
+  )
+}
+
+/** Average monthly spending by category over the last 90 days of imported transactions. */
+function Spending({ s }: { s: AppState }) {
+  const last = s.transactions.at(-1)?.date
+  if (!last) return null
+  const since = new Date(Date.parse(last) - 90 * 86400000).toISOString().slice(0, 10)
+  const sum = summarize(s.transactions.filter(t => t.date >= since))
+  if (!sum) return null
+  const spend = sum.byCategory.filter(c => ['essential', 'other'].includes(CATEGORY_META[c.category].kind))
+  const total = spend.reduce((a, c) => a + c.monthly, 0)
+  const top = spend.slice(0, 6)
+  return (
+    <section className="card">
+      <h3>Spending · {inr(total)}/month</h3>
+      <p className="small muted">Average from bank statements, {sum.from} to {sum.to}</p>
+      <ul className="spend">
+        {top.map(c => (
+          <li key={c.category}>
+            <span>{CATEGORY_META[c.category].label}</span><b>{inr(c.monthly)}</b>
+            <Bar pct={total ? (c.monthly / top[0].monthly) * 100 : 0} tone={CATEGORY_META[c.category].kind === 'essential' ? 'accent' : 'warn'} />
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -101,6 +128,8 @@ export function Home({ s, go }: { s: AppState; go: (t: Tab) => void }) {
           </p>
         </section>
       )}
+
+      <Spending s={s} />
     </div>
   )
 }
