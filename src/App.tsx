@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { totals } from './engine/finance'
+import { AuthNeeded, CLIENT_ID, Conflict, ensureLayout, forgetVault, loadGis, readVault, signIn, signOut, writeVault } from './store/drive'
+import type { Layout } from './store/drive'
 import { Vault } from './store/vault'
 import { emptyState } from './types'
 import type { AppState } from './types'
@@ -31,40 +33,95 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'settings', label: 'Settings', icon: '⚙' },
 ]
 
+type Phase = 'signin' | 'connecting' | 'setup' | 'locked' | 'open' | 'restore'
+
 export default function App() {
-  const vault = useRef(new Vault()).current
-  const [phase, setPhase] = useState<'loading' | 'setup' | 'locked' | 'open' | 'restore'>('loading')
+  const layout = useRef<Layout | null>(null)
+  const [drive, setDrive] = useState<Layout | null>(null)
+  const [vault] = useState(() => new Vault({
+    read: () => readVault(layout.current!),
+    write: text => writeVault(layout.current!, text),
+  }))
+  const [phase, setPhase] = useState<Phase>('signin')
   const [state, setState] = useState<AppState | null>(null)
   const [tab, setTab] = useState<Tab>('home')
+  const [saveErr, setSaveErr] = useState<Error | null>(null)
   const saveTimer = useRef<number | undefined>(undefined)
-  const hiddenAt = useRef<number | null>(null)
+  const unsaved = useRef<AppState | null>(null)
+  const lastActive = useRef(0)
 
-  useEffect(() => { Vault.exists().then(e => setPhase(e ? 'locked' : 'setup')) }, [])
+  useEffect(() => { loadGis().catch(() => { /* shown when the user taps Sign in */ }) }, [])
 
-  const lock = useCallback(() => {
+  async function connect() {
+    await signIn()
+    setPhase('connecting')
+    try {
+      layout.current = await ensureLayout()
+      setDrive(layout.current)
+      setPhase(await vault.load() ? 'locked' : 'setup')
+    } catch (e) { setPhase('signin'); throw e }
+  }
+
+  const flush = useCallback(async () => {
     window.clearTimeout(saveTimer.current)
-    if (state && vault.unlocked) vault.save(state)
-    vault.lock(); setState(null); setPhase('locked')
-  }, [state, vault])
+    const next = unsaved.current
+    if (!next || !vault.unlocked) return
+    try { await vault.save(next); if (unsaved.current === next) unsaved.current = null; setSaveErr(null) } catch (e) { setSaveErr(e as Error) }
+  }, [vault])
 
+  // Changes that couldn't reach Drive (e.g. sign-in expired) stay in this page's memory
+  // while locked and are saved right after the next unlock.
+  const lock = useCallback(async () => {
+    await flush()
+    vault.lock(); setState(null); setSaveErr(null); setPhase('locked')
+  }, [flush, vault])
+
+  async function unlock(p: string) {
+    const s = await vault.unlock(p)
+    setState(unsaved.current ?? s); setPhase('open')
+    if (unsaved.current) flush()
+  }
+
+  // Auto-lock after 5 minutes without taps, or after 5 minutes in the background.
   useEffect(() => {
-    const onVis = () => {
-      if (document.hidden) hiddenAt.current = Date.now()
-      else if (hiddenAt.current && Date.now() - hiddenAt.current > AUTO_LOCK_MS && phase === 'open') lock()
-    }
+    if (phase !== 'open') return
+    const touch = () => { lastActive.current = Date.now() }
+    const check = () => { if (Date.now() - lastActive.current > AUTO_LOCK_MS) lock() }
+    const onVis = () => { if (document.hidden) flush(); else check() }
+    touch()
+    const evs = ['pointerdown', 'keydown', 'scroll'] as const
+    evs.forEach(e => window.addEventListener(e, touch, { passive: true }))
     document.addEventListener('visibilitychange', onVis)
-    return () => document.removeEventListener('visibilitychange', onVis)
-  }, [lock, phase])
+    const t = window.setInterval(check, 30_000)
+    return () => { evs.forEach(e => window.removeEventListener(e, touch)); document.removeEventListener('visibilitychange', onVis); window.clearInterval(t) }
+  }, [phase, lock, flush])
+
+  // Warn before closing the page with changes still on their way to Drive.
+  useEffect(() => {
+    const h = (e: BeforeUnloadEvent) => { if (unsaved.current) e.preventDefault() }
+    window.addEventListener('beforeunload', h)
+    return () => window.removeEventListener('beforeunload', h)
+  }, [])
 
   const update = useCallback((fn: (s: AppState) => AppState) => {
     setState(prev => {
       if (!prev) return prev
       const next = withSnapshot(fn(prev))
+      unsaved.current = next
       window.clearTimeout(saveTimer.current)
-      saveTimer.current = window.setTimeout(() => vault.save(next).catch(console.error), 400)
+      saveTimer.current = window.setTimeout(flush, 1500)
       return next
     })
-  }, [vault])
+  }, [flush])
+
+  async function reconnect() {
+    try { await signIn(); await flush() } catch (e) { setSaveErr(e as Error) }
+  }
+
+  async function reload() {
+    unsaved.current = null; forgetVault(); vault.lock(); setState(null); setSaveErr(null)
+    setPhase(await vault.load() ? 'locked' : 'setup')
+  }
 
   async function exportBackup() {
     if (!state) return
@@ -79,25 +136,38 @@ export default function App() {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
 
-  if (phase === 'loading') return <div className="lock"><p className="muted">Loading…</p></div>
+  function disconnect() {
+    unsaved.current = null; vault.lock(); setState(null); signOut(); forgetVault(); layout.current = null; setDrive(null); setPhase('signin')
+  }
+
+  if (phase === 'signin') return <SignIn onConnect={connect} />
+  if (phase === 'connecting') return <div className="lock"><p className="muted">Opening your Arth folder in Google Drive…</p></div>
   if (phase === 'setup') return <Lock mode="setup" onRestore={() => setPhase('restore')}
     onSubmit={async p => { const s = emptyState(); await vault.create(p, s); setState(s); setPhase('open'); setTab('settings') }} />
-  if (phase === 'locked') return <Lock mode="unlock" onSubmit={async p => { setState(await vault.unlock(p)); setPhase('open') }} />
+  if (phase === 'locked') return <Lock mode="unlock" onSubmit={unlock} />
   if (phase === 'restore') return <Restore vault={vault} onDone={s => { setState(s); setPhase('open') }} onCancel={() => setPhase('setup')} />
-  if (!state) return null
+  if (!state || !drive) return null
 
   return (
     <div className="app">
       <header className="top"><h1>{TABS.find(t => t.id === tab)!.label === 'Home' ? 'Arth' : TABS.find(t => t.id === tab)!.label}</h1>
         <button className="link" onClick={lock} aria-label="Lock">🔒</button></header>
+      {saveErr && (
+        <div className="notice save-err" role="alert">
+          <span className="small">Not saved to Google Drive. {saveErr.message}</span>
+          {saveErr instanceof AuthNeeded ? <button className="primary sm" onClick={reconnect}>Reconnect</button>
+            : saveErr instanceof Conflict ? <button className="sm" onClick={reload}>Reload</button>
+              : <button className="sm" onClick={flush}>Retry</button>}
+        </div>
+      )}
       <main>
         {tab === 'home' && <Home s={state} go={setTab} />}
-        {tab === 'holdings' && <Holdings s={state} update={update} />}
+        {tab === 'holdings' && <Holdings s={state} update={update} layout={drive} />}
         {tab === 'plan' && <Plan s={state} />}
         {tab === 'goals' && <Goals s={state} update={update} />}
         {tab === 'settings' && <Settings s={state} update={update} onLock={lock} onExport={exportBackup}
-          onChangePass={p => vault.changePasscode(p, state)}
-          onWipe={async () => { if (confirm('Erase all Arth data on this device? This cannot be undone.')) { await Vault.wipe(); vault.lock(); setState(null); setPhase('setup') } }} />}
+          onChangePass={p => vault.changePasscode(p, state)} onDisconnect={disconnect}
+          driveUrl={`https://drive.google.com/drive/folders/${drive.root}`} />}
       </main>
       <nav className="tabs">
         {TABS.map(t => (
@@ -106,6 +176,27 @@ export default function App() {
           </button>
         ))}
       </nav>
+    </div>
+  )
+}
+
+function SignIn({ onConnect }: { onConnect: () => Promise<void> }) {
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="lock">
+      <div className="lock-card">
+        <div className="logo" aria-hidden>₹</div>
+        <h1>Arth</h1>
+        <p className="muted">Your data lives in your own Google Drive, in an <b>Arth</b> folder. Nothing is kept on this phone.</p>
+        {!CLIENT_ID && <p className="error">Google sign-in isn't configured for this copy of Arth.</p>}
+        {err && <p className="error" role="alert">{err}</p>}
+        <button className="primary" disabled={busy || !CLIENT_ID} onClick={async () => {
+          setErr(''); setBusy(true)
+          try { await onConnect() } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+        }}>{busy ? 'Connecting…' : 'Sign in with Google'}</button>
+        <p className="fine">Arth creates Arth/ in My Drive with folders for Bank Statements, Credit Cards, Mutual Funds & Demat (CAS), Zerodha, Loans, Fixed Deposits and Other. Put your statements in those folders and tap Sync.</p>
+      </div>
     </div>
   )
 }

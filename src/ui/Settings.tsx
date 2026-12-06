@@ -4,9 +4,9 @@ import { Field, Num, Toggle } from './common'
 
 type Update = (fn: (s: AppState) => AppState) => void
 
-export function Settings({ s, update, onLock, onExport, onChangePass, onWipe }: {
+export function Settings({ s, update, onLock, onExport, onChangePass, onDisconnect, driveUrl }: {
   s: AppState; update: Update; onLock: () => void; onExport: () => void
-  onChangePass: (p: string) => Promise<void>; onWipe: () => void
+  onChangePass: (p: string) => Promise<void>; onDisconnect: () => void; driveUrl: string
 }) {
   const p = s.profile
   const set = (x: Partial<Profile>) => update(st => ({ ...st, profile: { ...st.profile, ...x } }))
@@ -41,17 +41,23 @@ export function Settings({ s, update, onLock, onExport, onChangePass, onWipe }: 
 
       <section className="card form">
         <h3>Security & backup</h3>
-        <p className="small muted">Your data is encrypted (AES-256) with your passcode and stored only on this device. Make a backup regularly. It is encrypted with the same passcode.</p>
-        <button onClick={onExport}>Export encrypted backup</button>
+        <p className="small muted">Your data is encrypted (AES-256) with your passcode and saved as <b>Arth/_Arth app/vault.arth</b> in your Google Drive. Nothing is kept on this phone. Arth locks itself after 5 minutes of no use.</p>
+        <a className="button" href={driveUrl} target="_blank" rel="noreferrer">Open Arth folder in Drive</a>
         <button onClick={onLock}>Lock now</button>
+        <button onClick={onExport}>Download an encrypted backup</button>
         <Field label="New passcode">
           <input type="password" autoComplete="new-password" value={np} onChange={e => setNp(e.target.value)} />
         </Field>
-        <button disabled={np.length < 6} onClick={async () => { await onChangePass(np); setNp(''); setMsg('Passcode changed. Export a fresh backup, because old backups still use the old passcode.') }}>Change passcode</button>
+        <button disabled={np.length < 10} onClick={async () => {
+          try { await onChangePass(np); setNp(''); setMsg('Passcode changed. Old backups still use the old passcode.') } catch (e) { setMsg((e as Error).message) }
+        }}>Change passcode</button>
         {msg && <p className="small good">{msg}</p>}
-        <button className="danger" onClick={onWipe}>Erase all data on this device</button>
+        {s.pdfPasswords.length > 0 && (
+          <button onClick={() => update(st => ({ ...st, pdfPasswords: [] }))}>Forget {s.pdfPasswords.length} saved PDF password{s.pdfPasswords.length > 1 ? 's' : ''}</button>
+        )}
+        <button onClick={onDisconnect}>Sign out of Google</button>
       </section>
-      <p className="fine center">Arth · local-first · no accounts, no servers</p>
+      <p className="fine center">Arth · your data in your Google Drive · no Arth servers</p>
     </div>
   )
 }

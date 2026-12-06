@@ -14,7 +14,7 @@ export function Lock({ mode, onSubmit, onRestore }: {
     e.preventDefault()
     setErr('')
     if (mode === 'setup') {
-      if (pass.length < 6) return setErr('Use at least 6 characters.')
+      if (pass.length < 10) return setErr('Use at least 10 characters. A short phrase is easiest to remember.')
       if (pass !== confirm) return setErr('Passcodes do not match.')
     }
     setBusy(true)
@@ -28,8 +28,8 @@ export function Lock({ mode, onSubmit, onRestore }: {
         <h1>Arth</h1>
         <p className="muted">
           {mode === 'setup'
-            ? 'Create a passcode. Your data is encrypted with it and stays only on this device.'
-            : 'Enter your passcode to unlock.'}
+            ? 'Create a passcode. Your data is encrypted with it before it is saved to your Google Drive, so not even Google can read it.'
+            : 'Enter your passcode to unlock your data from Google Drive.'}
         </p>
         <input type="password" autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} placeholder="Passcode"
           value={pass} onChange={e => setPass(e.target.value)} autoFocus />

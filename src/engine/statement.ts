@@ -221,7 +221,12 @@ export function txnId(account: string, date: string, amount: number, desc: strin
   return (h >>> 0).toString(36) + s.length.toString(36)
 }
 
-export interface Parsed { txns: Txn[]; bank: string | null; closing?: { date: string; balance: number }; warnings: string[] }
+export interface Parsed {
+  txns: Txn[]; bank: string | null
+  /** Last 4 digits of the account number printed on the statement, when found. */
+  accountNo: string | null
+  closing?: { date: string; balance: number }; warnings: string[]
+}
 
 const BANKS: [string, RegExp][] = [
   ['HDFC Bank', /hdfc bank/i], ['ICICI Bank', /icici bank/i], ['State Bank of India', /state bank of india|\bsbi\b/i],
@@ -231,12 +236,23 @@ const BANKS: [string, RegExp][] = [
 ]
 export const detectBank = (text: string) => BANKS.find(([, re]) => re.test(text))?.[0] ?? null
 
+/** Finds "Account No: XXXXXX1234"-style labels and returns the last 4 digits. */
+export function detectAccountNo(text: string): string | null {
+  const re = /\b(?:a\/?c|acct|account)\.?\s*(?:no|num|number|#)?\.?\s*[:\-]?\s*([0-9xX*•][0-9xX*• -]{5,24}[0-9])/gi
+  for (const m of text.matchAll(re)) {
+    const digits = m[1].replace(/[^0-9]/g, '')
+    if (digits.length >= 4) return digits.slice(-4)
+  }
+  return null
+}
+
 export function parseRows(rows: (string | number)[][], account = 'Bank account'): Parsed {
   const warnings: string[] = []
   const flat = rows.slice(0, 40).map(r => r.join(' ')).join(' ')
   const bank = detectBank(flat)
+  const accountNo = detectAccountNo(flat)
   const head = findHeader(rows)
-  if (!head) return { txns: [], bank, warnings: ['Could not find the transactions table (no Date / Amount header).'] }
+  if (!head) return { txns: [], bank, accountNo, warnings: ['Could not find the transactions table (no Date / Amount header).'] }
   const { map } = head
 
   type Raw = { date: string; desc: string; mag: number; sign?: 1 | -1; balance?: number }
@@ -296,7 +312,7 @@ export function parseRows(rows: (string | number)[][], account = 'Bank account')
     category: categorize(r.desc, r.amount), account,
   }))
   const lastBal = [...txns].reverse().find(t => t.balance !== undefined)
-  return { txns, bank, warnings, closing: lastBal ? { date: lastBal.date, balance: lastBal.balance! } : undefined }
+  return { txns, bank, accountNo, warnings, closing: lastBal ? { date: lastBal.date, balance: lastBal.balance! } : undefined }
 }
 
 // ---------- PDF text → grid ----------

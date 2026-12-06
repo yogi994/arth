@@ -3,7 +3,8 @@ import { assetXirr, inr, totals } from '../engine/finance'
 import { ASSET_META, LOAN_LABEL } from '../types'
 import type { AppState, Asset, AssetType, CashFlow, Loan, LoanType } from '../types'
 import { Empty, Field, Num, Sheet, today, uid } from './common'
-import { ImportStatement } from './Import'
+import type { Layout } from '../store/drive'
+import { STATEMENT_FOLDER, SyncSheet } from './Sync'
 
 type Update = (fn: (s: AppState) => AppState) => void
 
@@ -82,7 +83,7 @@ function LoanForm({ initial, onSave, onDelete, onClose }: { initial: Loan; onSav
   )
 }
 
-export function Holdings({ s, update }: { s: AppState; update: Update }) {
+export function Holdings({ s, update, layout }: { s: AppState; update: Update; layout: Layout }) {
   const [editA, setEditA] = useState<Asset | null>(null)
   const [editL, setEditL] = useState<Loan | null>(null)
   const [importing, setImporting] = useState(false)
@@ -135,17 +136,22 @@ export function Holdings({ s, update }: { s: AppState; update: Update }) {
       </section>
 
       <section className="card">
-        <div className="row split"><h3>Bank statements</h3><button className="primary sm" onClick={() => setImporting(true)}>Import</button></div>
+        <div className="row split"><h3>Bank statements</h3><button className="primary sm" onClick={() => setImporting(true)}>Sync from Drive</button></div>
         {s.statements.length === 0 ? (
-          <p className="small muted">Import a PDF, Excel or CSV statement to update your balance and work out your real monthly income and spending. It's read on this device only.</p>
+          <p className="small muted">Put bank statements (PDF, Excel or CSV) in <b>Arth/{STATEMENT_FOLDER}</b> in your Google Drive, then tap Sync. Arth updates your balances and works out your real monthly income and spending.</p>
         ) : (
           <ul className="list">
             {[...s.statements].reverse().map(st => (
               <li key={st.id}>
-                <div><b>{st.account}</b><span className="muted small">{st.from} → {st.to} · {st.count} transactions</span></div>
+                <div><b>{st.account}</b><span className="muted small">{st.fileName} · {st.from} → {st.to} · {st.count} transactions</span></div>
                 <div className="right">
                   <button className="link bad small" aria-label={`Remove ${st.account} statement`}
-                    onClick={() => update(x => ({ ...x, statements: x.statements.filter(y => y.id !== st.id), transactions: x.transactions.filter(y => y.importId !== st.id) }))}>Remove</button>
+                    onClick={() => update(x => {
+                      // Forget the Drive file too, so the next Sync re-reads it if it's still in the folder.
+                      const driveFiles = { ...x.driveFiles }
+                      if (st.driveFileId) delete driveFiles[st.driveFileId]
+                      return { ...x, driveFiles, statements: x.statements.filter(y => y.id !== st.id), transactions: x.transactions.filter(y => y.importId !== st.id) }
+                    })}>Remove</button>
                 </div>
               </li>
             ))}
@@ -153,7 +159,7 @@ export function Holdings({ s, update }: { s: AppState; update: Update }) {
         )}
       </section>
 
-      {importing && <ImportStatement s={s} update={update} onClose={() => setImporting(false)} />}
+      {importing && <SyncSheet s={s} update={update} layout={layout} onClose={() => setImporting(false)} />}
       {editA && <AssetForm initial={editA} onClose={() => setEditA(null)} onSave={saveA}
         onDelete={s.assets.some(x => x.id === editA.id) ? () => { update(x => ({ ...x, assets: x.assets.filter(y => y.id !== editA.id) })); setEditA(null) } : undefined} />}
       {editL && <LoanForm initial={editL} onClose={() => setEditL(null)} onSave={saveL}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categorize, itemsToRows, parseAmount, parseCsv, parseDate, parseRows, summarize } from './statement'
+import { categorize, detectAccountNo, itemsToRows, parseAmount, parseCsv, parseDate, parseRows, summarize } from './statement'
 import type { TextItem } from './statement'
 
 describe('parsers', () => {
@@ -139,5 +139,17 @@ describe('summarize', () => {
     expect(s.monthlyIncome).toBeCloseTo(100000, -4)
     expect(s.emi).toBeCloseTo(10000, -3)
     expect(s.recurring.map(r => r.category)).toEqual(['rent', 'emi'])
+  })
+})
+
+describe('detectAccountNo', () => {
+  it('finds masked and plain account numbers', () => {
+    expect(detectAccountNo('Account No : 50100123456789 Branch: MG Road')).toBe('6789')
+    expect(detectAccountNo('A/C No. XXXXXXXX4321 Statement period')).toBe('4321')
+    expect(detectAccountNo('Account Number 1234 XXXX XXXX 5678')).toBe('5678')
+    expect(detectAccountNo('Acct # ****9012')).toBe('9012')
+  })
+  it('returns null when there is no account label', () => {
+    expect(detectAccountNo('Statement of transactions 01/04/2026 to 30/04/2026')).toBeNull()
   })
 })

@@ -1,0 +1,186 @@
+import { useEffect, useRef, useState } from 'react'
+import { inr } from '../engine/finance'
+import { NeedPassword, readStatement } from '../engine/readStatement'
+import { parseRows } from '../engine/statement'
+import type { Parsed } from '../engine/statement'
+import { applyStatement, defaultAccountName, keyOf, markFailed, pendingFiles, recentAverages } from '../engine/sync'
+import { AuthNeeded, download, listFiles, signIn } from '../store/drive'
+import type { DriveFile, Layout } from '../store/drive'
+import type { AppState, BankAccount } from '../types'
+import { Field, Sheet, Toggle, today, uid } from './common'
+
+type Update = (fn: (s: AppState) => AppState) => void
+export const STATEMENT_FOLDER = 'Bank Statements'
+
+type Ask =
+  | { kind: 'password'; file: DriveFile; wrong: boolean; resolve: (r: { pw: string; remember: boolean } | null) => void }
+  | { kind: 'account'; file: DriveFile; parsed: Parsed; resolve: (a: BankAccount | null) => void }
+
+interface Result { file: string; ok: boolean; note: string }
+
+export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update: Update; layout: Layout; onClose: () => void }) {
+  const work = useRef(s)
+  const [status, setStatus] = useState('Looking for new statements in Drive…')
+  const [ask, setAsk] = useState<Ask | null>(null)
+  const [results, setResults] = useState<Result[]>([])
+  const [done, setDone] = useState(false)
+  const [fatal, setFatal] = useState<Error | null>(null)
+  const started = useRef(false)
+
+  const commit = (next: AppState) => { work.current = next; update(() => next) }
+
+  async function run() {
+    setFatal(null); setDone(false)
+    try {
+      const files = pendingFiles(await listFiles(layout.folders[STATEMENT_FOLDER]), work.current)
+      if (!files.length) { setStatus('No new statements.'); setDone(true); return }
+      for (const [i, f] of files.entries()) {
+        setStatus(`Reading ${i + 1} of ${files.length}: ${f.name}`)
+        const r = await syncOne(f)
+        setResults(rs => [...rs, r])
+      }
+      setStatus('Sync finished.')
+      setDone(true)
+    } catch (e) { setFatal(e as Error) }
+  }
+
+  async function syncOne(f: DriveFile): Promise<Result> {
+    const file = await download(f)
+    const rows = await openWithPasswords(f, file)
+    if (!rows) { commit(markFailed(work.current, f, 'Skipped: PDF password not given')); return { file: f.name, ok: false, note: 'Skipped (no password)' } }
+    const parsed = parseRows(rows)
+    if (!parsed.txns.length) {
+      const note = parsed.warnings[0] ?? 'No transactions found'
+      commit(markFailed(work.current, f, note))
+      return { file: f.name, ok: false, note }
+    }
+    let account = work.current.accounts[keyOf(parsed)]
+    if (!account) {
+      const chosen = await new Promise<BankAccount | null>(resolve => setAsk({ kind: 'account', file: f, parsed, resolve }))
+      setAsk(null)
+      if (!chosen) return { file: f.name, ok: false, note: 'Skipped for now' }
+      account = chosen
+    }
+    const before = work.current.transactions.length
+    commit(applyStatement(work.current, f, parsed, account, uid(), today()))
+    const added = work.current.transactions.length - before
+    return { file: f.name, ok: true, note: `${account.name}: ${added >= 0 ? added : 0} new transactions` }
+  }
+
+  /** Opens a file, trying remembered PDF passwords, then asking. Null = user skipped. */
+  async function openWithPasswords(f: DriveFile, file: File) {
+    try { return await readStatement(file) } catch (e) { if (!(e instanceof NeedPassword)) throw e }
+    for (const pw of work.current.pdfPasswords) {
+      try { return await readStatement(file, pw) } catch (e) { if (!(e instanceof NeedPassword)) throw e }
+    }
+    let wrong = false
+    for (;;) {
+      const a = await new Promise<{ pw: string; remember: boolean } | null>(resolve => setAsk({ kind: 'password', file: f, wrong, resolve }))
+      setAsk(null)
+      if (!a) return null
+      try {
+        const rows = await readStatement(file, a.pw)
+        if (a.remember && !work.current.pdfPasswords.includes(a.pw)) commit({ ...work.current, pdfPasswords: [...work.current.pdfPasswords, a.pw] })
+        return rows
+      } catch (e) { if (!(e instanceof NeedPassword)) throw e; wrong = true }
+    }
+  }
+
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    run()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const avg = done ? recentAverages(s) : null
+
+  return (
+    <Sheet title="Sync from Google Drive" onClose={onClose}>
+      <div className="form">
+        <p className="small muted">Reads new files in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets). Files are read on this phone and are never sent anywhere else.</p>
+        <p className="small"><b>{status}</b></p>
+
+        {fatal && (
+          <div className="notice">
+            <p className="small error">{fatal.message}</p>
+            {fatal instanceof AuthNeeded
+              ? <button className="primary sm" onClick={async () => { try { await signIn(); run() } catch (e) { setFatal(e as Error) } }}>Reconnect & continue</button>
+              : <button className="sm" onClick={run}>Try again</button>}
+          </div>
+        )}
+
+        {ask?.kind === 'password' && <PasswordAsk key={ask.file.id + ask.wrong} ask={ask} />}
+        {ask?.kind === 'account' && <AccountAsk key={ask.file.id} ask={ask} s={s} />}
+
+        {results.length > 0 && (
+          <ul className="sync-list">
+            {results.map((r, i) => <li key={i}><span className="trunc">{r.file}</span><span className={r.ok ? 'good' : 'warn'}>{r.note}</span></li>)}
+          </ul>
+        )}
+
+        {done && avg && avg.months >= 0.8 && (
+          <section className="card form">
+            <h3>Your last {avg.months.toFixed(1)} months</h3>
+            <ul className="kv">
+              <li><span>Money in</span><b className="good">{inr(avg.monthlyIncome)}</b></li>
+              <li><span>Essentials</span><b>{inr(avg.essential)}</b></li>
+              <li><span>Other spending</span><b>{inr(avg.other)}</b></li>
+            </ul>
+            <button onClick={() => {
+              const r = (n: number) => Math.round(n / 100) * 100
+              commit({ ...work.current, profile: { ...work.current.profile, monthlyIncome: r(avg.monthlyIncome), essentialExpenses: r(avg.essential), otherExpenses: r(avg.other) } })
+              onClose()
+            }}>Use these as my monthly income & expenses</button>
+          </section>
+        )}
+        {done && <button className="primary" onClick={onClose}>Done</button>}
+      </div>
+    </Sheet>
+  )
+}
+
+function PasswordAsk({ ask }: { ask: Extract<Ask, { kind: 'password' }> }) {
+  const [pw, setPw] = useState('')
+  const [remember, setRemember] = useState(true)
+  return (
+    <form className="card form" onSubmit={e => { e.preventDefault(); ask.resolve({ pw, remember }) }}>
+      <h3>{ask.file.name} is password-protected</h3>
+      <Field label="PDF password" hint="Banks often use your customer ID, date of birth (DDMMYYYY) or a mix of name and DOB. Check the email the statement came with.">
+        <input type="password" autoComplete="off" value={pw} onChange={e => setPw(e.target.value)} autoFocus />
+      </Field>
+      {ask.wrong && <p className="error">That password didn't work.</p>}
+      <Toggle label="Remember it (saved encrypted in your vault)" checked={remember} onChange={setRemember} />
+      <button className="primary" disabled={!pw}>Open</button>
+      <button type="button" className="link" onClick={() => ask.resolve(null)}>Skip this file</button>
+    </form>
+  )
+}
+
+function AccountAsk({ ask, s }: { ask: Extract<Ask, { kind: 'account' }>; s: AppState }) {
+  const { parsed } = ask
+  const savings = s.assets.filter(a => a.type === 'savings')
+  const [name, setName] = useState(defaultAccountName(parsed))
+  const [assetId, setAssetId] = useState('new')
+  return (
+    <form className="card form" onSubmit={e => { e.preventDefault(); ask.resolve({ name: name.trim() || defaultAccountName(parsed), assetId: assetId === 'new' ? undefined : assetId }) }}>
+      <h3>New account found</h3>
+      <p className="small muted">
+        {ask.file.name}: {parsed.bank ?? 'Unknown bank'}{parsed.accountNo ? `, account ending ${parsed.accountNo}` : ''} · {parsed.txns.length} transactions
+        {parsed.closing && <> · balance {inr(parsed.closing.balance)} on {parsed.closing.date}</>}
+      </p>
+      {!parsed.accountNo && <p className="small warn">No account number found in this file, so all {parsed.bank ?? 'unknown-bank'} statements without one will go to this account.</p>}
+      <Field label="Name this account"><input value={name} onChange={e => setName(e.target.value)} /></Field>
+      {parsed.closing && (
+        <Field label="Balance goes to">
+          <select value={assetId} onChange={e => setAssetId(e.target.value)}>
+            <option value="new">A new savings account in Holdings</option>
+            {savings.map(a => <option key={a.id} value={a.id}>{a.name} ({inr(a.value)})</option>)}
+          </select>
+        </Field>
+      )}
+      <button className="primary">Import</button>
+      <button type="button" className="link" onClick={() => ask.resolve(null)}>Skip for now</button>
+    </form>
+  )
+}

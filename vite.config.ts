@@ -12,7 +12,7 @@ export default defineConfig({
       manifest: {
         name: 'Arth – Net worth & money plan',
         short_name: 'Arth',
-        description: 'Private, on-device tracker for your net worth, loans and goals.',
+        description: 'Private tracker for your net worth, loans and goals. Your data stays in your own Google Drive.',
         theme_color: '#0f766e',
         background_color: '#f4f5f7',
         display: 'standalone',

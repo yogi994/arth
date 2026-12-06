@@ -69,19 +69,40 @@ export interface AppState {
   snapshots: Snapshot[]
   transactions: Txn[]          // imported from bank statements
   statements: StatementImport[]
+  /** Drive files Sync has already handled, by Drive file id. */
+  driveFiles: Record<string, DriveFileState>
+  /** Bank accounts seen in statements, keyed by accountKey(bank, last 4 digits). */
+  accounts: Record<string, BankAccount>
+  /** PDF passwords the user chose to remember; Sync tries them on locked statements. */
+  pdfPasswords: string[]
 }
+
+export interface DriveFileState {
+  modifiedTime: string
+  status: 'imported' | 'failed'
+  importId?: string
+  note?: string
+}
+
+export interface BankAccount { name: string; assetId?: string }
+
+export const accountKey = (bank: string | null, accountNo: string | null) => `${bank ?? 'Unknown bank'}|${accountNo ?? ''}`
 
 export interface StatementImport {
   id: string
   account: string             // e.g. "HDFC Bank"
   fileName: string
+  driveFileId?: string
   from: string; to: string
   count: number
   importedAt: string
 }
 
 /** Fills fields added after version 1 shipped, so older vaults and backups keep working. */
-export const migrate = (s: AppState): AppState => ({ ...s, transactions: s.transactions ?? [], statements: s.statements ?? [] })
+export const migrate = (s: AppState): AppState => ({
+  ...s, transactions: s.transactions ?? [], statements: s.statements ?? [],
+  driveFiles: s.driveFiles ?? {}, accounts: s.accounts ?? {}, pdfPasswords: s.pdfPasswords ?? [],
+})
 
 export const ASSET_META: Record<AssetType, { label: string; cls: AssetClass; liquid: boolean }> = {
   savings: { label: 'Savings account', cls: 'cash', liquid: true },
@@ -116,4 +137,5 @@ export const emptyState = (): AppState => ({
     taxRegime: 'new', taxSlabPct: 30,
   },
   assets: [], loans: [], goals: [], snapshots: [], transactions: [], statements: [],
+  driveFiles: {}, accounts: {}, pdfPasswords: [],
 })

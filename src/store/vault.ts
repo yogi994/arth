@@ -1,9 +1,9 @@
-// Encrypted on-device storage. Data is encrypted with AES-256-GCM using a key derived
-// from the user's passcode (PBKDF2-SHA256). Nothing is ever sent to a server.
+// Encrypted vault. Data is encrypted with AES-256-GCM using a key derived from the
+// user's passcode (PBKDF2-SHA256), then stored as an opaque file (vault.arth in Google
+// Drive). The passcode and key never leave the page's memory.
 import { migrate } from '../types'
 import type { AppState } from '../types'
 
-const DB = 'arth', STORE = 'kv', KEY = 'vault'
 const ITERATIONS = 600_000
 
 interface Sealed { v: 1; salt: string; iv: string; data: string }
@@ -16,40 +16,8 @@ function b64(b: ArrayBuffer | Uint8Array) {
 }
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 
-function idb(): Promise<IDBDatabase> {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1)
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE)
-    r.onsuccess = () => res(r.result)
-    r.onerror = () => rej(r.error)
-  })
-}
-async function get<T>(k: string): Promise<T | undefined> {
-  const db = await idb()
-  return new Promise((res, rej) => {
-    const q = db.transaction(STORE).objectStore(STORE).get(k)
-    q.onsuccess = () => res(q.result as T | undefined)
-    q.onerror = () => rej(q.error)
-  })
-}
-async function put(k: string, v: unknown) {
-  const db = await idb()
-  return new Promise<void>((res, rej) => {
-    const tx = db.transaction(STORE, 'readwrite')
-    tx.objectStore(STORE).put(v, k)
-    tx.oncomplete = () => res()
-    tx.onerror = () => rej(tx.error)
-  })
-}
-async function del(k: string) {
-  const db = await idb()
-  return new Promise<void>((res, rej) => {
-    const tx = db.transaction(STORE, 'readwrite')
-    tx.objectStore(STORE).delete(k)
-    tx.oncomplete = () => res()
-    tx.onerror = () => rej(tx.error)
-  })
-}
+/** Where the sealed vault text is kept (Google Drive in the app, memory in tests). */
+export interface VaultStore { read(): Promise<string | null>; write(text: string): Promise<void> }
 
 async function deriveKey(passcode: string, salt: Uint8Array): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(passcode), 'PBKDF2', false, ['deriveKey'])
@@ -61,8 +29,16 @@ async function deriveKey(passcode: string, salt: Uint8Array): Promise<CryptoKey>
 export class Vault {
   private key: CryptoKey | null = null
   private salt: Uint8Array | null = null
+  private store: VaultStore
+  constructor(store: VaultStore) { this.store = store }
 
-  static async exists() { return !!(await get<Sealed>(KEY)) }
+  /** Reads the stored vault text, or null if there is none yet. Kept until unlock. */
+  private sealed: Sealed | null = null
+  async load(): Promise<boolean> {
+    const text = await this.store.read()
+    this.sealed = text ? parseSealed(text) : null
+    return !!this.sealed
+  }
 
   async create(passcode: string, state: AppState) {
     this.salt = crypto.getRandomValues(new Uint8Array(16))
@@ -70,26 +46,27 @@ export class Vault {
     await this.save(state)
   }
 
-  /** Throws if the passcode is wrong. */
+  /** Throws if the passcode is wrong. Call load() first. */
   async unlock(passcode: string): Promise<AppState> {
-    const sealed = await get<Sealed>(KEY)
-    if (!sealed) throw new Error('No vault')
-    const salt = unb64(sealed.salt)
+    if (!this.sealed) throw new Error('No vault')
+    const salt = unb64(this.sealed.salt)
     const key = await deriveKey(passcode, salt)
-    const state = await open(sealed, key)
+    const state = await open(this.sealed, key)
     this.key = key; this.salt = salt
     return state
   }
 
   async save(state: AppState) {
     if (!this.key || !this.salt) throw new Error('Locked')
-    await put(KEY, await seal(state, this.key, this.salt))
+    const sealed = await seal(state, this.key, this.salt)
+    await this.store.write(JSON.stringify({ format: 'arth-vault', ...sealed }))
+    this.sealed = sealed
   }
 
   lock() { this.key = null; this.salt = null }
   get unlocked() { return !!this.key }
 
-  /** Encrypted backup file contents (same encryption as on-device). */
+  /** Encrypted backup file contents (same encryption as the vault). */
   async exportBackup(state: AppState): Promise<string> {
     if (!this.key || !this.salt) throw new Error('Locked')
     return JSON.stringify({ format: 'arth-backup', ...(await seal(state, this.key, this.salt)) })
@@ -98,7 +75,7 @@ export class Vault {
   /** Restore a backup; requires the passcode that was used when it was made. Becomes the new vault. */
   async importBackup(text: string, passcode: string): Promise<AppState> {
     const parsed = JSON.parse(text)
-    if (parsed.format !== 'arth-backup') throw new Error('Not an Arth backup file')
+    if (parsed.format !== 'arth-backup' && parsed.format !== 'arth-vault') throw new Error('Not an Arth backup file')
     const salt = unb64(parsed.salt)
     const key = await deriveKey(passcode, salt)
     const state = await open(parsed, key)
@@ -108,8 +85,12 @@ export class Vault {
   }
 
   async changePasscode(newPass: string, state: AppState) { await this.create(newPass, state) }
+}
 
-  static async wipe() { await del(KEY) }
+function parseSealed(text: string): Sealed {
+  const p = JSON.parse(text)
+  if (p?.v !== 1 || !p.salt || !p.iv || !p.data) throw new Error('vault.arth is damaged or not an Arth file')
+  return { v: 1, salt: p.salt, iv: p.iv, data: p.data }
 }
 
 async function seal(state: AppState, key: CryptoKey, salt: Uint8Array): Promise<Sealed> {

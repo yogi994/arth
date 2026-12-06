@@ -22,3 +22,15 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Never commit financial data: statements, exports, backups or vaults.
+*.pdf
+*.xls
+*.xlsx
+*.xlsm
+*.ods
+*.csv
+*.arth
+arth-backup-*.json
+.env
+.env.*
