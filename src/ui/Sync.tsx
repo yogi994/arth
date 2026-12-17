@@ -20,6 +20,8 @@ export const STATEMENT_FOLDER = 'Bank Statements' as const
 /** Folders where Sync looks for capital gains reports (Excel), besides Bank Statements. */
 export const GAINS_FOLDERS = ['Zerodha', 'Mutual Funds & Demat (CAS)', 'Other'] as const
 type Found = { file: DriveFile; folder: string }
+/** Bank Statements or any folder inside it. */
+const inStatements = (folder: string) => folder === STATEMENT_FOLDER || folder.startsWith(`${STATEMENT_FOLDER}/`)
 
 type Ask =
   | { kind: 'password'; file: DriveFile; wrong: boolean; resolve: (r: { pw: string; remember: boolean } | null) => void }
@@ -39,15 +41,25 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
   const commit = (next: AppState) => { work.current = next; update(() => next) }
 
   /**
-   * Bank Statements, the broker folders, any folder you made yourself directly in Arth/
-   * (e.g. "Groww MF Order History"), and one level of sub-folders inside those.
+   * Bank Statements, the broker folders and any folder you made yourself directly in Arth/
+   * (e.g. "Groww MF Order History"), plus sub-folders inside them up to 3 levels deep
+   * (e.g. "Bank Statements/HDFC/statements").
    */
   async function foldersToRead(): Promise<{ id: string; name: string }[]> {
     const known = new Set<string>(FOLDERS)
     const extra = (await listFolders(layout.root)).filter(f => !known.has(f.name))
-    const tops = [...GAINS_FOLDERS.map(n => ({ id: layout.folders[n], name: n as string })), ...extra.map(f => ({ id: f.id, name: f.name }))]
-    const subs = (await Promise.all(tops.map(async t => (await listFolders(t.id)).map(f => ({ id: f.id, name: `${t.name}/${f.name}` }))))).flat()
-    return [{ id: layout.folders[STATEMENT_FOLDER], name: STATEMENT_FOLDER }, ...tops, ...subs]
+    const tops = [
+      { id: layout.folders[STATEMENT_FOLDER], name: STATEMENT_FOLDER as string },
+      ...GAINS_FOLDERS.map(n => ({ id: layout.folders[n], name: n as string })),
+      ...extra.map(f => ({ id: f.id, name: f.name })),
+    ]
+    const out = [...tops]
+    let level = tops
+    for (let depth = 0; depth < 3 && level.length; depth++) {
+      level = (await Promise.all(level.map(async t => (await listFolders(t.id)).map(f => ({ id: f.id, name: `${t.name}/${f.name}` }))))).flat()
+      out.push(...level)
+    }
+    return out
   }
 
   async function run() {
@@ -57,7 +69,7 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
       for (const { id, name } of await foldersToRead()) {
         const files = await listFiles(id)
         // Outside Bank Statements only spreadsheets are read for now (CAS PDFs come later).
-        const usable = name === STATEMENT_FOLDER ? files : files.filter(isSpreadsheetFile)
+        const usable = inStatements(name) ? files : files.filter(isSpreadsheetFile)
         found.push(...pendingFiles(usable, work.current).map(file => ({ file, folder: name })))
       }
       if (!found.length) { setStatus('No new files.'); setDone(true); return }
@@ -93,7 +105,7 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
         commit(markHandled(next, f, 'Holdings'))
         return { file: f.name, ok: true, note: holdingsNote(held) }
       }
-      if (folder !== STATEMENT_FOLDER) return { file: f.name, ok: false, note: 'Not a Groww / Zerodha report Arth can read yet' }
+      if (!inStatements(folder)) return { file: f.name, ok: false, note: 'Not a Groww / Zerodha report Arth can read yet' }
       rows = largestSheet(book)
     } else {
       rows = await openWithPasswords(f, file)
@@ -149,7 +161,7 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
   return (
     <Sheet title="Sync from Google Drive" onClose={onClose}>
       <div className="form">
-        <p className="small muted">Reads bank statements in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets), and Groww / Zerodha capital gains, holdings and order history reports (Excel) in <b>Arth/Zerodha</b>, <b>Arth/Mutual Funds & Demat (CAS)</b> or <b>Arth/Other</b>, or any folder you add inside Arth. Files are read on this phone and are never sent anywhere else.</p>
+        <p className="small muted">Reads bank statements in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets), and Groww / Zerodha capital gains, holdings and order history reports (Excel) in <b>Arth/Zerodha</b>, <b>Arth/Mutual Funds & Demat (CAS)</b> or <b>Arth/Other</b>, or any folder you add inside Arth. Sub-folders (e.g. Bank Statements/HDFC) are read too. Files are read on this phone and are never sent anywhere else.</p>
         <p className="small"><b>{status}</b></p>
 
         {fatal && (
