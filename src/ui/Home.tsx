@@ -1,6 +1,7 @@
 import { emergencyFund, inr, monthlySurplus, portfolioXirr, rankLoans, totals } from '../engine/finance'
 import { withOrderFlows } from '../engine/orders'
 import { withoutHome } from '../engine/property'
+import { CashflowCard } from './Cashflow'
 import { CATEGORY_META, summarize } from '../engine/statement'
 import type { AppState } from '../types'
 import { Bar, colorAt, Donut, Empty } from './common'
@@ -138,6 +139,7 @@ export function Home({ s, go }: { s: AppState; go: (t: Tab) => void }) {
         </section>
       )}
 
+      <CashflowCard s={s} />
       <Spending s={s} />
     </div>
   )

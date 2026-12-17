@@ -1,0 +1,130 @@
+// Money in & out from bank-statement transactions: per month, averages, top payees and
+// a few plain-language notes. Own-account transfers and refunds are left out.
+import type { Txn, TxnCategory } from './statement'
+import { CATEGORY_META } from './statement'
+
+export interface Month {
+  month: string        // "2026-11"
+  salary: number
+  otherIn: number      // interest, other income, money received
+  earned: number       // salary + otherIn
+  essential: number
+  other: number
+  spent: number        // essential + other
+  emi: number
+  invested: number
+  net: number          // earned − spent − emi (what was left to save or invest)
+  rate: number | null  // net / earned, %
+  byCategory: Partial<Record<TxnCategory, number>>
+}
+
+const blank = (month: string): Month => ({ month, salary: 0, otherIn: 0, earned: 0, essential: 0, other: 0, spent: 0, emi: 0, invested: 0, net: 0, rate: null, byCategory: {} })
+
+export function monthly(txns: Txn[]): Month[] {
+  const map = new Map<string, Month>()
+  for (const t of txns) {
+    const kind = CATEGORY_META[t.category].kind
+    if (kind === 'skip') continue
+    const m = map.get(t.date.slice(0, 7)) ?? blank(t.date.slice(0, 7))
+    const amt = Math.abs(t.amount)
+    if (kind === 'income') { if (t.amount <= 0) continue; if (t.category === 'salary') m.salary += amt; else m.otherIn += amt }
+    else if (t.amount >= 0) continue // a credit in a spending category (e.g. reversal) isn't spending
+    else if (kind === 'essential') m.essential += amt
+    else if (kind === 'other') m.other += amt
+    else if (kind === 'emi') m.emi += amt
+    else if (kind === 'invest') m.invested += amt
+    m.byCategory[t.category] = (m.byCategory[t.category] ?? 0) + amt
+    map.set(m.month, m)
+  }
+  const out = [...map.values()].sort((a, b) => a.month.localeCompare(b.month))
+  for (const m of out) {
+    m.earned = m.salary + m.otherIn
+    m.spent = m.essential + m.other
+    m.net = m.earned - m.spent - m.emi
+    m.rate = m.earned > 0 ? (m.net / m.earned) * 100 : null
+  }
+  return out
+}
+
+/** Months fully covered by statements: drops a first/last month that is only partly there. */
+export function fullMonths(ms: Month[], txns: Txn[]): Month[] {
+  if (!txns.length) return ms
+  const dates = txns.map(t => t.date).sort()
+  const first = dates[0], last = dates.at(-1)!
+  return ms.filter(m => {
+    if (m.month === first.slice(0, 7) && first.slice(8) > '05') return false
+    if (m.month === last.slice(0, 7) && last.slice(8) < '25') return false
+    return true
+  })
+}
+
+export function average(ms: Month[]): Month | null {
+  if (!ms.length) return null
+  const a = blank('avg')
+  for (const m of ms) {
+    for (const k of ['salary', 'otherIn', 'earned', 'essential', 'other', 'spent', 'emi', 'invested', 'net'] as const) a[k] += m[k] / ms.length
+    for (const [c, v] of Object.entries(m.byCategory)) a.byCategory[c as TxnCategory] = (a.byCategory[c as TxnCategory] ?? 0) + v / ms.length
+  }
+  a.rate = a.earned > 0 ? (a.net / a.earned) * 100 : null
+  return a
+}
+
+/** Payee name from a narration: "UPI-SWIGGY-swiggy@icici-…" → "SWIGGY". */
+export function payee(desc: string): string {
+  const d = desc.toUpperCase()
+  const upi = d.match(/UPI[-/ ](?:DR[-/ ]|CR[-/ ])?(?:\d{6,}[-/ ])?([A-Z][A-Z0-9 .&]{2,30}?)(?:[-/@ ]|$)/)
+  if (upi) return upi[1].trim()
+  const ach = d.match(/(?:ACH|NACH|ECS)[- ]?D?[- ]+([A-Z][A-Z0-9 .&]{2,30}?)(?:[-/]|$)/)
+  if (ach) return ach[1].trim()
+  const pos = d.match(/(?:POS|ATM)\s+\d*\s*([A-Z][A-Z0-9 .&]{2,30})/)
+  if (pos) return pos[1].trim()
+  return d.replace(/[0-9]{4,}/g, '').replace(/[^A-Z &]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 28) || 'Other'
+}
+
+export interface Payee { name: string; total: number; count: number; category: TxnCategory }
+
+/** Where money went: biggest payees by total spent (not EMIs, investments or own transfers). */
+export function topPayees(txns: Txn[], n = 8): Payee[] {
+  const map = new Map<string, Payee>()
+  for (const t of txns) {
+    const kind = CATEGORY_META[t.category].kind
+    if (t.amount >= 0 || (kind !== 'essential' && kind !== 'other')) continue
+    const name = payee(t.desc)
+    const p = map.get(name) ?? { name, total: 0, count: 0, category: t.category }
+    p.total += -t.amount; p.count++
+    map.set(name, p)
+  }
+  return [...map.values()].sort((a, b) => b.total - a.total).slice(0, n)
+}
+
+const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
+const monthName = (ym: string) => new Date(ym + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' })
+
+/** A few plain-language observations about the latest full month against the ones before. */
+export function notes(ms: Month[]): string[] {
+  const out: string[] = []
+  const avg = average(ms)
+  if (!avg) return out
+  if (avg.rate !== null) {
+    out.push(avg.rate >= 30
+      ? `You keep ${avg.rate.toFixed(0)}% of what you earn after spending and EMIs: well above the 20–30% most plans aim for.`
+      : avg.rate >= 15
+        ? `You keep ${avg.rate.toFixed(0)}% of what you earn after spending and EMIs. Pushing it towards 25–30% speeds up every goal.`
+        : `Only ${Math.max(0, avg.rate).toFixed(0)}% of what you earn is left after spending and EMIs. Look at the biggest "other" categories first.`)
+  }
+  if (avg.earned > 0 && avg.emi / avg.earned > 0.4) out.push(`EMIs take ${(avg.emi / avg.earned * 100).toFixed(0)}% of your income; lenders get uneasy above 40–50%.`)
+  if (avg.earned > 0 && avg.otherIn > avg.salary * 0.5 && avg.salary > 0) out.push('A lot of "money received" is counted as income. If some of it is from your own accounts or family returning money, your real earning is lower.')
+  const last = ms.at(-1), before = ms.slice(0, -1)
+  if (last && before.length >= 2) {
+    const prev = average(before)!
+    const jumps = (Object.keys(last.byCategory) as TxnCategory[])
+      .filter(c => ['essential', 'other'].includes(CATEGORY_META[c].kind))
+      .map(c => ({ c, now: last.byCategory[c] ?? 0, was: prev.byCategory[c] ?? 0 }))
+      .filter(x => x.now > 2000 && x.now > x.was * 1.4)
+      .sort((a, b) => (b.now - b.was) - (a.now - a.was))
+      .slice(0, 2)
+    for (const j of jumps) out.push(`${CATEGORY_META[j.c].label} was ${inr(j.now)} in ${monthName(last.month)}${j.was ? `, ${((j.now / j.was - 1) * 100).toFixed(0)}% above your usual ${inr(j.was)}` : ', new this month'}.`)
+    if (last.spent > prev.spent * 1.25 && last.spent - prev.spent > 5000) out.push(`Spending in ${monthName(last.month)} was ${inr(last.spent - prev.spent)} higher than usual.`)
+  }
+  return out
+}
