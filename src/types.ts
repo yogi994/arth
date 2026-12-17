@@ -1,5 +1,6 @@
 import type { GainsSource } from './engine/capgains'
 import type { OrdersReport } from './engine/orders'
+import type { Property } from './engine/property'
 import type { Txn } from './engine/statement'
 
 export type AssetType =
@@ -23,6 +24,7 @@ export interface Asset {
   lockedUntil?: string        // can't be redeemed before this (set by hand)
   firstBuy?: string           // ELSS: first and last purchase dates, for the 3-year lock-in
   lastBuy?: string
+  property?: Property         // real estate: area × rate, costs, home loan
   flows?: CashFlow[]          // dated investments/withdrawals, used for XIRR
   updatedAt: string
   source?: 'manual' | 'zerodha' | 'groww' | 'cas' | 'statement'

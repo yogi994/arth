@@ -1,5 +1,6 @@
 import { emergencyFund, inr, monthlySurplus, portfolioXirr, rankLoans, totals } from '../engine/finance'
 import { withOrderFlows } from '../engine/orders'
+import { withoutHome } from '../engine/property'
 import { CATEGORY_META, summarize } from '../engine/statement'
 import type { AppState } from '../types'
 import { Bar, colorAt, Donut, Empty } from './common'
@@ -53,6 +54,7 @@ export function Home({ s, go }: { s: AppState; go: (t: Tab) => void }) {
   const cash = monthlySurplus(s)
   const loans = rankLoans(s)
   const xr = portfolioXirr(withOrderFlows(s))
+  const nh = withoutHome(s)
   const topLoan = loans.find(l => l.verdict === 'close_first' || l.verdict === 'prepay')
   const profileMissing = !s.profile.monthlyIncome || !s.profile.essentialExpenses
 
@@ -74,6 +76,12 @@ export function Home({ s, go }: { s: AppState; go: (t: Tab) => void }) {
           <span>Loans <b className="bad">{inr(t.loans)}</b></span>
           {xr !== null && <span>XIRR <b className={xr >= 0 ? 'good' : 'bad'}>{xr.toFixed(1)}%</b></span>}
         </div>
+        {nh.homes > 0 && (
+          <div className="row split small">
+            <span className="muted">Without your home{nh.homeLoans ? ' & its loan' : ''}</span>
+            <b>{inr(nh.netWorth)}</b>
+          </div>
+        )}
         <Trend s={s} />
       </section>
 

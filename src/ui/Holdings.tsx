@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { assetXirr, endMonth, inr, totals, yearsMonths } from '../engine/finance'
 import { fundHistories, withOrderFlows } from '../engine/orders'
 import type { FundHistory } from '../engine/orders'
+import { COST_LABEL, equity, propertyCost, propertyValue, valueAgeMonths } from '../engine/property'
+import type { Property, PropertyCosts } from '../engine/property'
 import { isElss, longDate, redeemability, redeemSummary } from '../engine/redeem'
 import type { RedeemStatus } from '../engine/redeem'
 import { ASSET_META, LOAN_LABEL } from '../types'
 import type { AppState, Asset, AssetType, CashFlow, Loan, LoanType } from '../types'
-import { Empty, Field, Num, Sheet, today, uid } from './common'
+import { Empty, Field, Num, Sheet, Toggle, today, uid } from './common'
 import type { Layout } from '../store/drive'
 import { STATEMENT_FOLDER, SyncSheet } from './Sync'
 
@@ -18,9 +20,18 @@ const MARKET = new Set<AssetType>(['stock', 'equity_mf', 'debt_mf', 'liquid_fund
 const TONE: Record<RedeemStatus, string> = { anytime: 'good', partly: 'warn', locked: 'bad', maturity: 'warn', sell: 'muted' }
 const shortDate = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
-function AssetForm({ initial, hist, onSave, onDelete, onClose }: { initial: Asset; hist?: FundHistory; onSave: (a: Asset) => void; onDelete?: () => void; onClose: () => void }) {
+function AssetForm({ initial, hist, loans, onSave, onDelete, onClose }: { initial: Asset; hist?: FundHistory; loans: Loan[]; onSave: (a: Asset) => void; onDelete?: () => void; onClose: () => void }) {
   const [a, setA] = useState<Asset>(initial)
   const set = (p: Partial<Asset>) => setA(x => ({ ...x, ...p }))
+  // Property: area × rate sets the value, the cost breakdown sets "invested".
+  const setProp = (p: Partial<Property>) => setA(x => {
+    const property: Property = { ...x.property, ...p }
+    if ('ratePerSqft' in p || 'areaSqft' in p) property.rateDate = today()
+    const v = propertyValue(property), c = propertyCost(property)
+    return { ...x, property, value: v ?? x.value, invested: c ?? x.invested }
+  })
+  const setCost = (k: keyof PropertyCosts, n: number) => setProp({ costs: { ...a.property?.costs, [k]: n || undefined } })
+  const autoValue = propertyValue(a.property) !== null, autoCost = propertyCost(a.property) !== null
   const isDeposit = a.type === 'fd' || a.type === 'rd' || a.type === 'savings'
   const flows = a.flows ?? []
   const setFlow = (i: number, f: Partial<CashFlow>) => set({ flows: flows.map((x, j) => (j === i ? { ...x, ...f } : x)) })
@@ -36,8 +47,44 @@ function AssetForm({ initial, hist, onSave, onDelete, onClose }: { initial: Asse
         <Field label="Name" hint="e.g. HDFC Savings, Parag Parikh Flexi Cap, Zerodha stocks, Flat in Pune">
           <input value={a.name} onChange={e => set({ name: e.target.value })} required />
         </Field>
-        <Field label="Current value (₹)"><Num value={a.value} onChange={v => set({ value: v })} /></Field>
-        <Field label="Total invested (₹)" hint="Optional. Shows simple gain."><Num value={a.invested} onChange={v => set({ invested: v })} /></Field>
+        {a.type === 'real_estate' && (
+          <>
+            <div className="row gap">
+              <Field label="Area (sq ft)" hint="Carpet or super area: use the same one the rate is quoted on."><Num value={a.property?.areaSqft} onChange={v => setProp({ areaSqft: v || undefined })} /></Field>
+              <Field label="Today's rate (₹/sq ft)" hint={a.property?.rateDate ? `Updated ${longDate(a.property.rateDate)}` : 'From recent sales or listings in your society.'}><Num value={a.property?.ratePerSqft} onChange={v => setProp({ ratePerSqft: v || undefined })} /></Field>
+            </div>
+          </>
+        )}
+        <Field label="Current value (₹)" hint={autoValue ? `Area × rate = ${inr(propertyValue(a.property)!)}` : undefined}>
+          {autoValue ? <b>{inr(a.value)}</b> : <Num value={a.value} onChange={v => set({ value: v })} />}
+        </Field>
+        {a.type === 'real_estate' && (
+          <details className="flows" open={autoCost}>
+            <summary>What it cost you</summary>
+            {(Object.keys(COST_LABEL) as (keyof PropertyCosts)[]).map(k => (
+              <Field key={k} label={`${COST_LABEL[k]} (₹)`}><Num value={a.property?.costs?.[k]} onChange={v => setCost(k, v)} /></Field>
+            ))}
+            <Field label="Purchase / registry date" hint="Sold after 2 years, the gain is long-term (12.5%, or 20% with indexation if bought before 23 Jul 2024).">
+              <input type="date" value={a.property?.purchaseDate ?? ''} onChange={e => setProp({ purchaseDate: e.target.value || undefined })} />
+            </Field>
+          </details>
+        )}
+        <Field label="Total invested (₹)" hint={autoCost ? 'Sum of the costs above.' : 'Optional. Shows simple gain.'}>
+          {autoCost ? <b>{inr(a.invested ?? 0)}</b> : <Num value={a.invested} onChange={v => set({ invested: v })} />}
+        </Field>
+        {a.type === 'real_estate' && (
+          <>
+            <Toggle label="I live in it (my home)" checked={a.property?.selfOccupied ?? true} onChange={b => setProp({ selfOccupied: b })} />
+            {loans.length > 0 && (
+              <Field label="Loan taken for it" hint="Shows your equity: value minus what you still owe.">
+                <select value={a.property?.loanId ?? ''} onChange={e => setProp({ loanId: e.target.value || undefined })}>
+                  <option value="">None</option>
+                  {loans.map(l => <option key={l.id} value={l.id}>{l.name} ({inr(l.outstanding)})</option>)}
+                </select>
+              </Field>
+            )}
+          </>
+        )}
         {isDeposit && <Field label="Interest rate"><Num value={a.rate} onChange={v => set({ rate: v })} suffix="%" /></Field>}
         {(a.type === 'fd' || a.type === 'rd' || a.type === 'sgb') && (
           <Field label="Maturity date" hint={a.type === 'sgb' ? 'On the bond certificate or RBI holding statement (8 years from issue). Early redemption opens 3 years before it.' : undefined}>
@@ -169,7 +216,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
               const gain = a.invested ? a.value - a.invested : null
               return (
                 <li key={a.id} onClick={() => setEditA(a)} className="tap">
-                  <div><b>{a.name}</b><span className={`small ${TONE[rd.status]}`}>{rd.label}</span><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}{a.holdingsGroup ? ` · ${a.holdingsGroup.split('|')[0]}, ${shortDate(a.updatedAt)}` : ''}</span></div>
+                  <div><b>{a.name}</b><span className={`small ${TONE[rd.status]}`}>{rd.label}</span><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}{a.holdingsGroup ? ` · ${a.holdingsGroup.split('|')[0]}, ${shortDate(a.updatedAt)}` : ''}</span>{a.type === 'real_estate' && <PropertyLine a={a} loans={s.loans} now={now} />}</div>
                   <div className="right">
                     <b>{inr(a.value)}</b>
                     <span className="small">
@@ -223,10 +270,23 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
       </section>
 
       {importing && <SyncSheet s={s} update={update} layout={layout} onClose={() => setImporting(false)} />}
-      {editA && <AssetForm initial={editA} hist={hist.get(editA.id)} onClose={() => setEditA(null)} onSave={saveA}
+      {editA && <AssetForm initial={editA} hist={hist.get(editA.id)} loans={s.loans} onClose={() => setEditA(null)} onSave={saveA}
         onDelete={s.assets.some(x => x.id === editA.id) ? () => { update(x => ({ ...x, assets: x.assets.filter(y => y.id !== editA.id) })); setEditA(null) } : undefined} />}
       {editL && <LoanForm initial={editL} onClose={() => setEditL(null)} onSave={saveL}
         onDelete={s.loans.some(x => x.id === editL.id) ? () => { update(x => ({ ...x, loans: x.loans.filter(y => y.id !== editL.id) })); setEditL(null) } : undefined} />}
     </div>
+  )
+}
+
+function PropertyLine({ a, loans, now }: { a: Asset; loans: Loan[]; now: string }) {
+  const p = a.property
+  const { loan, equity: eq } = equity(a, loans)
+  const age = valueAgeMonths(a, now)
+  return (
+    <>
+      {p?.areaSqft && p.ratePerSqft ? <span className="muted small">{p.areaSqft.toLocaleString('en-IN')} sq ft × {inr(p.ratePerSqft)}</span> : null}
+      {loan && <span className="small">Equity <b>{inr(eq)}</b> after {loan.name}</span>}
+      {age >= 6 && <span className="small warn">Price last updated {age} months ago: tap to refresh the rate</span>}
+    </>
   )
 }
