@@ -33,17 +33,24 @@ async function readPdf(file: File, password?: string): Promise<string[][]> {
   return itemsToRows(items)
 }
 
-async function readSheet(file: File): Promise<(string | number)[][]> {
+export const isSpreadsheetName = (name: string) => /\.(xlsx?|xlsm|ods)$/i.test(name)
+
+/** Every sheet of a workbook as rows of cells, keyed by sheet name. */
+export async function readWorkbook(file: File): Promise<Record<string, (string | number)[][]>> {
   const XLSX = await import('xlsx')
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' })
-  // Use the sheet with the most rows (some banks add a cover sheet).
-  const sheets = wb.SheetNames.map(n => XLSX.utils.sheet_to_json<(string | number)[]>(wb.Sheets[n], { header: 1, raw: true, defval: '' }))
-  return sheets.sort((a, b) => b.length - a.length)[0] ?? []
+  return Object.fromEntries(wb.SheetNames.map(n => [n, XLSX.utils.sheet_to_json<(string | number)[]>(wb.Sheets[n], { header: 1, raw: true, defval: '' })]))
 }
+
+/** The sheet with the most rows (some banks add a cover sheet). */
+export const largestSheet = (book: Record<string, (string | number)[][]>) =>
+  Object.values(book).sort((a, b) => b.length - a.length)[0] ?? []
+
+const readSheet = async (file: File) => largestSheet(await readWorkbook(file))
 
 export async function readStatement(file: File, password?: string): Promise<(string | number)[][]> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.pdf') || file.type === 'application/pdf') return readPdf(file, password)
-  if (/\.(xlsx?|xlsm|ods)$/.test(name)) return readSheet(file)
+  if (isSpreadsheetName(name)) return readSheet(file)
   return parseCsv(await file.text())
 }

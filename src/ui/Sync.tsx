@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { inr } from '../engine/finance'
-import { NeedPassword, readStatement } from '../engine/readStatement'
+import { BUCKET_LABEL, parseGains } from '../engine/capgains'
+import type { Buckets, GainsReport } from '../engine/capgains'
+import { NeedPassword, isSpreadsheetName, largestSheet, readStatement, readWorkbook } from '../engine/readStatement'
 import { parseRows } from '../engine/statement'
 import type { Parsed } from '../engine/statement'
-import { applyStatement, defaultAccountName, keyOf, markFailed, pendingFiles, recentAverages } from '../engine/sync'
+import { applyGains, applyStatement, defaultAccountName, isSpreadsheetFile, keyOf, markFailed, pendingFiles, recentAverages } from '../engine/sync'
 import { AuthNeeded, download, listFiles, signIn } from '../store/drive'
-import type { DriveFile, Layout } from '../store/drive'
+import type { DriveFile, FolderName, Layout } from '../store/drive'
 import type { AppState, BankAccount } from '../types'
 import { Field, Sheet, Toggle, today, uid } from './common'
 
 type Update = (fn: (s: AppState) => AppState) => void
-export const STATEMENT_FOLDER = 'Bank Statements'
+export const STATEMENT_FOLDER = 'Bank Statements' as const
+/** Folders where Sync looks for capital gains reports (Excel), besides Bank Statements. */
+export const GAINS_FOLDERS = ['Zerodha', 'Mutual Funds & Demat (CAS)', 'Other'] as const
+type Found = { file: DriveFile; folder: string }
 
 type Ask =
   | { kind: 'password'; file: DriveFile; wrong: boolean; resolve: (r: { pw: string; remember: boolean } | null) => void }
@@ -32,10 +37,16 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
   async function run() {
     setFatal(null); setDone(false)
     try {
-      const files = pendingFiles(await listFiles(layout.folders[STATEMENT_FOLDER]), work.current)
-      if (!files.length) { setStatus('No new statements.'); setDone(true); return }
-      for (const [i, f] of files.entries()) {
-        setStatus(`Reading ${i + 1} of ${files.length}: ${f.name}`)
+      const found: Found[] = []
+      for (const folder of [STATEMENT_FOLDER, ...GAINS_FOLDERS] as FolderName[]) {
+        const files = await listFiles(layout.folders[folder])
+        // Outside Bank Statements only spreadsheets are read for now (CAS PDFs come later).
+        const usable = folder === STATEMENT_FOLDER ? files : files.filter(isSpreadsheetFile)
+        found.push(...pendingFiles(usable, work.current).map(file => ({ file, folder })))
+      }
+      if (!found.length) { setStatus('No new files.'); setDone(true); return }
+      for (const [i, f] of found.entries()) {
+        setStatus(`Reading ${i + 1} of ${found.length}: ${f.file.name}`)
         const r = await syncOne(f)
         setResults(rs => [...rs, r])
       }
@@ -44,9 +55,21 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
     } catch (e) { setFatal(e as Error) }
   }
 
-  async function syncOne(f: DriveFile): Promise<Result> {
+  async function syncOne({ file: f, folder }: Found): Promise<Result> {
     const file = await download(f)
-    const rows = await openWithPasswords(f, file)
+    let rows: (string | number)[][] | null
+    if (isSpreadsheetName(file.name)) {
+      const book = await readWorkbook(file)
+      const report = parseGains(book)
+      if (report) {
+        commit(applyGains(work.current, f, report, uid(), today()))
+        return { file: f.name, ok: true, note: gainsNote(report) }
+      }
+      if (folder !== STATEMENT_FOLDER) return { file: f.name, ok: false, note: 'Not a Groww or Zerodha capital gains report' }
+      rows = largestSheet(book)
+    } else {
+      rows = await openWithPasswords(f, file)
+    }
     if (!rows) { commit(markFailed(work.current, f, 'Skipped: PDF password not given')); return { file: f.name, ok: false, note: 'Skipped (no password)' } }
     const parsed = parseRows(rows)
     if (!parsed.txns.length) {
@@ -98,7 +121,7 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
   return (
     <Sheet title="Sync from Google Drive" onClose={onClose}>
       <div className="form">
-        <p className="small muted">Reads new files in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets). Files are read on this phone and are never sent anywhere else.</p>
+        <p className="small muted">Reads bank statements in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets), and Groww / Zerodha capital gains reports (Excel) in <b>Arth/Zerodha</b>, <b>Arth/Mutual Funds & Demat (CAS)</b> or <b>Arth/Other</b>. Files are read on this phone and are never sent anywhere else.</p>
         <p className="small"><b>{status}</b></p>
 
         {fatal && (
@@ -183,4 +206,13 @@ function AccountAsk({ ask, s }: { ask: Extract<Ask, { kind: 'account' }>; s: App
       <button type="button" className="link" onClick={() => ask.resolve(null)}>Skip for now</button>
     </form>
   )
+}
+
+/** "Groww mutual funds FY 2025-26: LTCG ₹1,234 · STCG ₹56" — the two or three biggest buckets. */
+function gainsNote(r: GainsReport) {
+  const what = r.kind === 'mf' ? 'mutual funds' : r.kind === 'stocks' ? 'stocks' : 'tax P&L'
+  const top = (Object.keys(r.buckets) as (keyof Buckets)[])
+    .filter(k => r.buckets[k]).sort((a, b) => Math.abs(r.buckets[b]) - Math.abs(r.buckets[a])).slice(0, 2)
+    .map(k => `${BUCKET_LABEL[k].replace(/ \(.*\)$/, '')} ${inr(r.buckets[k])}`)
+  return `${r.broker} ${what} FY ${r.fy}${top.length ? ': ' + top.join(' · ') : ': no realised gains'}`
 }

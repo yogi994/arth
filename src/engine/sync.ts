@@ -1,6 +1,7 @@
 // Pure helpers for "Sync from Drive": which files need reading, and how a parsed
 // statement is applied to the app state. No network or UI here, so it's easy to test.
 import type { AppState, Asset, BankAccount } from '../types'
+import type { GainsReport } from './capgains'
 import { accountKey } from '../types'
 import type { Parsed } from './statement'
 import { summarize } from './statement'
@@ -12,11 +13,24 @@ export const isStatementFile = (f: SyncFile) =>
   SUPPORTED.test(f.name) || f.mimeType === 'application/pdf' || f.mimeType === 'text/csv' ||
   f.mimeType === 'application/vnd.google-apps.spreadsheet'
 
-/** Files that are new, or were replaced since the last sync. Oldest first. */
+/** Spreadsheets (Excel, ODS, Google Sheets): the only kind read outside Bank Statements for now. */
+export const isSpreadsheetFile = (f: SyncFile) =>
+  /\.(xlsx?|xlsm|ods)$/i.test(f.name) || f.mimeType === 'application/vnd.google-apps.spreadsheet'
+
+/**
+ * Bumped when Sync learns to read new kinds of file. A file that failed under an older
+ * reader is tried once more. 2 = capital gains reports.
+ */
+export const READER_VERSION = 2
+
+/** Files that are new, were replaced since the last sync, or failed under an older reader. Oldest first. */
 export function pendingFiles(files: SyncFile[], s: AppState): SyncFile[] {
   return files
     .filter(isStatementFile)
-    .filter(f => s.driveFiles[f.id]?.modifiedTime !== f.modifiedTime)
+    .filter(f => {
+      const seen = s.driveFiles[f.id]
+      return !seen || seen.modifiedTime !== f.modifiedTime || (seen.status === 'failed' && (seen.reader ?? 1) < READER_VERSION)
+    })
     .sort((a, b) => a.modifiedTime.localeCompare(b.modifiedTime))
 }
 
@@ -68,7 +82,17 @@ export function applyStatement(s: AppState, file: SyncFile, parsed: Parsed, acco
 
 /** Records a file that couldn't be read, so Sync doesn't retry it until it changes. */
 export function markFailed(s: AppState, file: SyncFile, note: string): AppState {
-  return { ...s, driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'failed', note } } }
+  return { ...s, driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'failed', note, reader: READER_VERSION } } }
+}
+
+/** Adds (or replaces, if the same Drive file was read before) a capital gains report. */
+export function applyGains(s: AppState, file: SyncFile, report: GainsReport, importId: string, today: string): AppState {
+  const gains = s.gains.filter(g => g.driveFileId !== file.id)
+  return {
+    ...s,
+    gains: [...gains, { id: importId, driveFileId: file.id, fileName: file.name, importedAt: today, report }],
+    driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'imported', importId, reader: READER_VERSION } },
+  }
 }
 
 /** Monthly averages over the most recent `months` of imported transactions. */

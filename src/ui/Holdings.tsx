@@ -138,7 +138,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
       <section className="card">
         <div className="row split"><h3>Bank statements</h3><button className="primary sm" onClick={() => setImporting(true)}>Sync from Drive</button></div>
         {s.statements.length === 0 ? (
-          <p className="small muted">Put bank statements (PDF, Excel or CSV) in <b>Arth/{STATEMENT_FOLDER}</b> in your Google Drive, then tap Sync. Arth updates your balances and works out your real monthly income and spending.</p>
+          <p className="small muted">Put bank statements (PDF, Excel or CSV) in <b>Arth/{STATEMENT_FOLDER}</b> in your Google Drive, then tap Sync. Arth updates your balances and works out your real monthly income and spending. Capital gains reports show up under Plan.</p>
         ) : (
           <ul className="list">
             {[...s.statements].reverse().map(st => (

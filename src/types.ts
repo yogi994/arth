@@ -1,3 +1,4 @@
+import type { GainsSource } from './engine/capgains'
 import type { Txn } from './engine/statement'
 
 export type AssetType =
@@ -75,13 +76,19 @@ export interface AppState {
   accounts: Record<string, BankAccount>
   /** PDF passwords the user chose to remember; Sync tries them on locked statements. */
   pdfPasswords: string[]
+  /** Capital gains reports (Groww / Zerodha) read from Drive. */
+  gains: GainsImport[]
 }
+
+export interface GainsImport extends GainsSource { driveFileId?: string }
 
 export interface DriveFileState {
   modifiedTime: string
   status: 'imported' | 'failed'
   importId?: string
   note?: string
+  /** Version of Arth's file readers that last looked at it; failed files are retried once readers improve. */
+  reader?: number
 }
 
 export interface BankAccount { name: string; assetId?: string }
@@ -102,6 +109,7 @@ export interface StatementImport {
 export const migrate = (s: AppState): AppState => ({
   ...s, transactions: s.transactions ?? [], statements: s.statements ?? [],
   driveFiles: s.driveFiles ?? {}, accounts: s.accounts ?? {}, pdfPasswords: s.pdfPasswords ?? [],
+  gains: s.gains ?? [],
 })
 
 export const ASSET_META: Record<AssetType, { label: string; cls: AssetClass; liquid: boolean }> = {
@@ -137,5 +145,5 @@ export const emptyState = (): AppState => ({
     taxRegime: 'new', taxSlabPct: 30,
   },
   assets: [], loans: [], goals: [], snapshots: [], transactions: [], statements: [],
-  driveFiles: {}, accounts: {}, pdfPasswords: [],
+  driveFiles: {}, accounts: {}, pdfPasswords: [], gains: [],
 })

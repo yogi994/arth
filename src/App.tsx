@@ -163,7 +163,7 @@ export default function App() {
       <main>
         {tab === 'home' && <Home s={state} go={setTab} />}
         {tab === 'holdings' && <Holdings s={state} update={update} layout={drive} />}
-        {tab === 'plan' && <Plan s={state} />}
+        {tab === 'plan' && <Plan s={state} update={update} layout={drive} />}
         {tab === 'goals' && <Goals s={state} update={update} />}
         {tab === 'settings' && <Settings s={state} update={update} onLock={lock} onExport={exportBackup}
           onChangePass={p => vault.changePasscode(p, state)} onDisconnect={disconnect}

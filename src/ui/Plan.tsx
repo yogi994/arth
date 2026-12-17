@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { ASSUME, emergencyFund, inr, monthlySurplus, rankLoans, surplusPlan } from '../engine/finance'
+import type { Layout } from '../store/drive'
 import type { AppState } from '../types'
 import { Bar, Empty, Num } from './common'
+import { GainsCard } from './Gains'
 
 const VERDICT = {
   close_first: { label: 'Close first', tone: 'bad' },
@@ -10,7 +12,7 @@ const VERDICT = {
   keep: { label: 'Keep, invest instead', tone: 'good' },
 } as const
 
-export function Plan({ s }: { s: AppState }) {
+export function Plan({ s, update, layout }: { s: AppState; update: (fn: (s: AppState) => AppState) => void; layout: Layout }) {
   const ef = emergencyFund(s)
   const loans = rankLoans(s)
   const cash = monthlySurplus(s)
@@ -82,6 +84,8 @@ export function Plan({ s }: { s: AppState }) {
           </ol>
         )}
       </section>
+
+      <GainsCard s={s} update={update} layout={layout} n={4} />
 
       <details className="card assumptions">
         <summary>Assumptions used</summary>
