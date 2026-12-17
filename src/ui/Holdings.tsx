@@ -10,6 +10,8 @@ type Update = (fn: (s: AppState) => AppState) => void
 
 const ASSET_TYPES = Object.keys(ASSET_META) as AssetType[]
 const LOAN_TYPES = Object.keys(LOAN_LABEL) as LoanType[]
+const MARKET = new Set<AssetType>(['stock', 'equity_mf', 'debt_mf', 'liquid_fund', 'gold', 'sgb'])
+const shortDate = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
 function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onSave: (a: Asset) => void; onDelete?: () => void; onClose: () => void }) {
   const [a, setA] = useState<Asset>(initial)
@@ -19,7 +21,8 @@ function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onS
   const setFlow = (i: number, f: Partial<CashFlow>) => set({ flows: flows.map((x, j) => (j === i ? { ...x, ...f } : x)) })
   return (
     <Sheet title={initial.name ? 'Edit asset' : 'Add asset'} onClose={onClose}>
-      <form className="form" onSubmit={e => { e.preventDefault(); if (a.name.trim()) onSave({ ...a, updatedAt: today() }) }}>
+      <form className="form" onSubmit={e => { e.preventDefault(); if (a.name.trim()) onSave(a.holdingsGroup ? a : { ...a, updatedAt: today() }) }}>
+        {a.holdingsGroup && <p className="notice small">From your {a.holdingsGroup.split('|')[0]} holdings report of {a.updatedAt}. The next newer report replaces its value; a type you choose here is kept.</p>}
         <Field label="Type">
           <select value={a.type} onChange={e => set({ type: e.target.value as AssetType })}>
             {ASSET_TYPES.map(t => <option key={t} value={t}>{ASSET_META[t].label}</option>)}
@@ -94,19 +97,25 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
   const saveL = (l: Loan) => { update(x => ({ ...x, loans: x.loans.some(y => y.id === l.id) ? x.loans.map(y => (y.id === l.id ? l : y)) : [...x.loans, l] })); setEditL(null) }
 
   const grouped = [...s.assets].sort((a, b) => ASSET_TYPES.indexOf(a.type) - ASSET_TYPES.indexOf(b.type) || b.value - a.value)
+  // Hand-added market holdings may now be counted twice next to broker-report ones.
+  const imported = s.assets.filter(a => a.holdingsGroup)
+  const maybeTwice = imported.length ? s.assets.filter(a => !a.holdingsGroup && (a.source ?? 'manual') === 'manual' && MARKET.has(a.type) && imported.some(i => i.type === a.type)) : []
 
   return (
     <div className="stack">
       <section className="card">
         <div className="row split"><h3>Assets · {inr(t.assets)}</h3><button className="primary sm" onClick={() => setEditA(newAsset())}>+ Add</button></div>
-        {grouped.length === 0 ? <Empty title="No assets yet" body="Add bank balances, FDs, mutual funds, stocks, gold, property and crypto." /> : (
+        {maybeTwice.length > 0 && (
+          <p className="notice small">Added by hand and maybe counted twice now that broker holdings are synced: <b>{maybeTwice.map(a => a.name).join(', ')}</b>. Tap one and Delete it if a Groww or Zerodha report already covers it.</p>
+        )}
+        {grouped.length === 0 ? <Empty title="No assets yet" body="Add bank balances, FDs, mutual funds, stocks, gold, property and crypto, or sync Groww / Zerodha holdings reports from Drive." /> : (
           <ul className="list">
             {grouped.map(a => {
               const xr = assetXirr(a)
               const gain = a.invested ? a.value - a.invested : null
               return (
                 <li key={a.id} onClick={() => setEditA(a)} className="tap">
-                  <div><b>{a.name}</b><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}</span></div>
+                  <div><b>{a.name}</b><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}{a.holdingsGroup ? ` · ${a.holdingsGroup.split('|')[0]}, ${shortDate(a.updatedAt)}` : ''}</span></div>
                   <div className="right">
                     <b>{inr(a.value)}</b>
                     <span className="small">
@@ -138,7 +147,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
       <section className="card">
         <div className="row split"><h3>Bank statements</h3><button className="primary sm" onClick={() => setImporting(true)}>Sync from Drive</button></div>
         {s.statements.length === 0 ? (
-          <p className="small muted">Put bank statements (PDF, Excel or CSV) in <b>Arth/{STATEMENT_FOLDER}</b> in your Google Drive, then tap Sync. Arth updates your balances and works out your real monthly income and spending. Capital gains reports show up under Plan.</p>
+          <p className="small muted">Put bank statements (PDF, Excel or CSV) in <b>Arth/{STATEMENT_FOLDER}</b> in your Google Drive, then tap Sync. Arth updates your balances and works out your real monthly income and spending. Groww / Zerodha holdings reports (Excel) in Arth/Zerodha, Arth/Mutual Funds & Demat (CAS) or Arth/Other become assets here; capital gains reports show up under Plan.</p>
         ) : (
           <ul className="list">
             {[...s.statements].reverse().map(st => (

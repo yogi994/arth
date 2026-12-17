@@ -19,9 +19,10 @@ export const isSpreadsheetFile = (f: SyncFile) =>
 
 /**
  * Bumped when Sync learns to read new kinds of file. A file that failed under an older
- * reader is tried once more. 2 = capital gains reports, 3 = Groww stocks P&L report.
+ * reader is tried once more. 2 = capital gains reports, 3 = Groww stocks P&L report,
+ * 4 = holdings reports.
  */
-export const READER_VERSION = 3
+export const READER_VERSION = 4
 
 /** Files that are new, were replaced since the last sync, or failed under an older reader. Oldest first. */
 export function pendingFiles(files: SyncFile[], s: AppState): SyncFile[] {
@@ -102,4 +103,9 @@ export function recentAverages(s: AppState, months = 3) {
   const d = new Date(last); d.setMonth(d.getMonth() - months)
   const from = d.toISOString().slice(0, 10)
   return summarize(s.transactions.filter(t => t.date > from))
+}
+
+/** Records a file as handled without importing anything from it (e.g. an older holdings report). */
+export function markHandled(s: AppState, file: SyncFile, note: string): AppState {
+  return { ...s, driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'imported', note, reader: READER_VERSION } } }
 }

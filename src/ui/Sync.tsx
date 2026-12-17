@@ -5,7 +5,9 @@ import type { Buckets, GainsReport } from '../engine/capgains'
 import { NeedPassword, isSpreadsheetName, largestSheet, readStatement, readWorkbook } from '../engine/readStatement'
 import { parseRows } from '../engine/statement'
 import type { Parsed } from '../engine/statement'
-import { applyGains, applyStatement, defaultAccountName, isSpreadsheetFile, keyOf, markFailed, pendingFiles, recentAverages } from '../engine/sync'
+import { applyHoldings, parseHoldings } from '../engine/holdings'
+import type { HoldingsReport } from '../engine/holdings'
+import { applyGains, applyStatement, defaultAccountName, isSpreadsheetFile, keyOf, markFailed, markHandled, pendingFiles, recentAverages } from '../engine/sync'
 import { AuthNeeded, download, listFiles, signIn } from '../store/drive'
 import type { DriveFile, FolderName, Layout } from '../store/drive'
 import type { AppState, BankAccount } from '../types'
@@ -65,7 +67,14 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
         commit(applyGains(work.current, f, report, uid(), today()))
         return { file: f.name, ok: true, note: gainsNote(report) }
       }
-      if (folder !== STATEMENT_FOLDER) return { file: f.name, ok: false, note: 'Not a Groww or Zerodha capital gains report' }
+      const held = parseHoldings(book)
+      if (held) {
+        const next = applyHoldings(work.current, held)
+        if (!next) { commit(markHandled(work.current, f, 'Older than the holdings already in Arth')); return { file: f.name, ok: false, note: `Skipped: Arth already has newer ${held.broker} holdings` } }
+        commit(markHandled(next, f, 'Holdings'))
+        return { file: f.name, ok: true, note: holdingsNote(held) }
+      }
+      if (folder !== STATEMENT_FOLDER) return { file: f.name, ok: false, note: 'Not a Groww or Zerodha capital gains or holdings report' }
       rows = largestSheet(book)
     } else {
       rows = await openWithPasswords(f, file)
@@ -121,7 +130,7 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
   return (
     <Sheet title="Sync from Google Drive" onClose={onClose}>
       <div className="form">
-        <p className="small muted">Reads bank statements in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets), and Groww / Zerodha capital gains reports (Excel) in <b>Arth/Zerodha</b>, <b>Arth/Mutual Funds & Demat (CAS)</b> or <b>Arth/Other</b>. Files are read on this phone and are never sent anywhere else.</p>
+        <p className="small muted">Reads bank statements in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets), and Groww / Zerodha capital gains and holdings reports (Excel) in <b>Arth/Zerodha</b>, <b>Arth/Mutual Funds & Demat (CAS)</b> or <b>Arth/Other</b>. Files are read on this phone and are never sent anywhere else.</p>
         <p className="small"><b>{status}</b></p>
 
         {fatal && (
@@ -215,4 +224,11 @@ function gainsNote(r: GainsReport) {
     .filter(k => r.buckets[k]).sort((a, b) => Math.abs(r.buckets[b]) - Math.abs(r.buckets[a])).slice(0, 2)
     .map(k => `${BUCKET_LABEL[k].replace(/ \(.*\)$/, '')} ${inr(r.buckets[k])}`)
   return `${r.broker} ${what} FY ${r.fy}${top.length ? ': ' + top.join(' · ') : ': no realised gains'}`
+}
+
+/** "Zerodha holdings on 2026-12-16: 3 holdings, ₹1,23,456". */
+function holdingsNote(r: HoldingsReport) {
+  const sum = r.holdings.reduce((a, h) => a + h.value, 0)
+  const off = r.total && Math.abs(sum - r.total) > Math.max(1, r.total * 0.01) ? ` (report says ${inr(r.total)}; check it)` : ''
+  return `${r.broker} ${r.kind === 'mf' ? 'mutual fund ' : r.kind === 'stocks' ? 'stock ' : ''}holdings on ${r.asOf}: ${r.holdings.length} holding${r.holdings.length === 1 ? '' : 's'}, ${inr(sum)}${off}`
 }

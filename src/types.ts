@@ -21,7 +21,9 @@ export interface Asset {
   maturityDate?: string
   flows?: CashFlow[]          // dated investments/withdrawals, used for XIRR
   updatedAt: string
-  source?: 'manual' | 'zerodha' | 'cas' | 'statement'
+  source?: 'manual' | 'zerodha' | 'groww' | 'cas' | 'statement'
+  /** Set on assets from a broker holdings report ("Groww|mf"); the next report of that group replaces them. */
+  holdingsGroup?: string
 }
 
 export type LoanType = 'home' | 'car' | 'personal' | 'education' | 'credit_card' | 'gold' | 'other'
