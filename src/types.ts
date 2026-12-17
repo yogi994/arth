@@ -19,6 +19,9 @@ export interface Asset {
   invested?: number           // total invested (for simple gain)
   rate?: number               // annual interest % (FD/RD/savings)
   maturityDate?: string
+  lockedUntil?: string        // can't be redeemed before this (set by hand)
+  firstBuy?: string           // ELSS: first and last purchase dates, for the 3-year lock-in
+  lastBuy?: string
   flows?: CashFlow[]          // dated investments/withdrawals, used for XIRR
   updatedAt: string
   source?: 'manual' | 'zerodha' | 'groww' | 'cas' | 'statement'

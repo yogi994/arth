@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { assetXirr, endMonth, inr, totals, yearsMonths } from '../engine/finance'
+import { isElss, longDate, redeemability, redeemSummary } from '../engine/redeem'
+import type { RedeemStatus } from '../engine/redeem'
 import { ASSET_META, LOAN_LABEL } from '../types'
 import type { AppState, Asset, AssetType, CashFlow, Loan, LoanType } from '../types'
 import { Empty, Field, Num, Sheet, today, uid } from './common'
@@ -11,6 +13,7 @@ type Update = (fn: (s: AppState) => AppState) => void
 const ASSET_TYPES = Object.keys(ASSET_META) as AssetType[]
 const LOAN_TYPES = Object.keys(LOAN_LABEL) as LoanType[]
 const MARKET = new Set<AssetType>(['stock', 'equity_mf', 'debt_mf', 'liquid_fund', 'gold', 'sgb'])
+const TONE: Record<RedeemStatus, string> = { anytime: 'good', partly: 'warn', locked: 'bad', maturity: 'warn', sell: 'muted' }
 const shortDate = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
 function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onSave: (a: Asset) => void; onDelete?: () => void; onClose: () => void }) {
@@ -35,8 +38,25 @@ function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onS
         <Field label="Total invested (₹)" hint="Optional. Shows simple gain."><Num value={a.invested} onChange={v => set({ invested: v })} /></Field>
         {isDeposit && <Field label="Interest rate"><Num value={a.rate} onChange={v => set({ rate: v })} suffix="%" /></Field>}
         {(a.type === 'fd' || a.type === 'rd' || a.type === 'sgb') && (
-          <Field label="Maturity date"><input type="date" value={a.maturityDate ?? ''} onChange={e => set({ maturityDate: e.target.value })} /></Field>
+          <Field label="Maturity date" hint={a.type === 'sgb' ? 'On the bond certificate or RBI holding statement (8 years from issue). Early redemption opens 3 years before it.' : undefined}>
+            <input type="date" value={a.maturityDate ?? ''} onChange={e => set({ maturityDate: e.target.value || undefined })} />
+          </Field>
         )}
+        {isElss(a) ? (
+          <>
+            <Field label="First ELSS purchase" hint="Each purchase is locked for 3 years. Find dates in the fund's statement or Groww → the fund → Transactions.">
+              <input type="date" value={a.firstBuy ?? ''} onChange={e => set({ firstBuy: e.target.value || undefined })} />
+            </Field>
+            <Field label="Last ELSS purchase" hint={a.lastBuy ? `Fully unlocked from ${longDate(`${Number(a.lastBuy.slice(0, 4)) + 3}${a.lastBuy.slice(4)}`)}` : 'Your most recent SIP instalment or lump sum.'}>
+              <input type="date" value={a.lastBuy ?? ''} onChange={e => set({ lastBuy: e.target.value || undefined })} />
+            </Field>
+          </>
+        ) : !isDeposit && a.type !== 'sgb' && a.type !== 'real_estate' && (
+          <Field label="Locked until (optional)" hint="If this can't be withdrawn before a date (e.g. employer lock-in, PPF partial withdrawal).">
+            <input type="date" value={a.lockedUntil ?? ''} onChange={e => set({ lockedUntil: e.target.value || undefined })} />
+          </Field>
+        )}
+        {(() => { const r = redeemability(a, today()); return <p className={`small ${TONE[r.status]}`}><b>{r.label}</b>{r.note ? <span className="muted"> · {r.note}</span> : null}</p> })()}
         {!isDeposit && (
           <details className="flows" open={flows.length > 0}>
             <summary>Investments by date (for XIRR)</summary>
@@ -103,8 +123,33 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
   const imported = s.assets.filter(a => a.holdingsGroup)
   const maybeTwice = imported.length ? s.assets.filter(a => !a.holdingsGroup && (a.source ?? 'manual') === 'manual' && MARKET.has(a.type) && imported.some(i => i.type === a.type)) : []
 
+  const now = today()
+  const rs = redeemSummary(s.assets, now)
+
   return (
     <div className="stack">
+      {s.assets.length > 0 && (
+        <section className="card">
+          <h3>When you can get your money</h3>
+          <ul className="kv">
+            <li><span>Redeemable anytime</span><b className="good">{inr(rs.anytime)}</b></li>
+            {rs.later.length > 0 && <li><span>Locked or until maturity</span><b className="warn">{inr(rs.later.reduce((x, l) => x + l.asset.value, 0))}</b></li>}
+            {rs.sell > 0 && <li><span>Only by selling (property)</span><b className="muted">{inr(rs.sell)}</b></li>}
+          </ul>
+          {rs.later.length > 0 && (
+            <ul className="list">
+              {rs.later.map(({ asset: a, r }) => (
+                <li key={a.id} className="tap" onClick={() => setEditA(a)}>
+                  <div><b>{a.name}</b><span className={`small ${TONE[r.status]}`}>{r.label}</span></div>
+                  <div className="right"><b>{inr(a.value)}</b></div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {rs.later.some(l => !l.r.date) && <p className="fine">Tap an item without a date to add it (ELSS purchase dates, FD maturity).</p>}
+        </section>
+      )}
+
       <section className="card">
         <div className="row split"><h3>Assets · {inr(t.assets)}</h3><button className="primary sm" onClick={() => setEditA(newAsset())}>+ Add</button></div>
         {maybeTwice.length > 0 && (
@@ -117,7 +162,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
               const gain = a.invested ? a.value - a.invested : null
               return (
                 <li key={a.id} onClick={() => setEditA(a)} className="tap">
-                  <div><b>{a.name}</b><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}{a.holdingsGroup ? ` · ${a.holdingsGroup.split('|')[0]}, ${shortDate(a.updatedAt)}` : ''}</span></div>
+                  <div><b>{a.name}</b><span className={`small ${TONE[redeemability(a, now).status]}`}>{redeemability(a, now).label}</span><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}{a.holdingsGroup ? ` · ${a.holdingsGroup.split('|')[0]}, ${shortDate(a.updatedAt)}` : ''}</span></div>
                   <div className="right">
                     <b>{inr(a.value)}</b>
                     <span className="small">
