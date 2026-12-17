@@ -185,6 +185,10 @@ export async function ensureLayout(): Promise<Layout> {
 export const listFiles = (folderId: string) =>
   list(`'${folderId}' in parents and mimeType != '${FOLDER_MIME}' and trashed = false`)
 
+/** Folders directly inside a folder. */
+export const listFolders = (folderId: string) =>
+  list(`'${folderId}' in parents and mimeType = '${FOLDER_MIME}' and trashed = false`)
+
 /** Downloads a file as a browser File. Google Sheets are exported as .xlsx. */
 export async function download(f: DriveFile): Promise<File> {
   if (f.mimeType === SHEET_MIME) {

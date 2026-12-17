@@ -7,9 +7,11 @@ import { parseRows } from '../engine/statement'
 import type { Parsed } from '../engine/statement'
 import { applyHoldings, parseHoldings } from '../engine/holdings'
 import type { HoldingsReport } from '../engine/holdings'
-import { applyGains, applyStatement, defaultAccountName, isSpreadsheetFile, keyOf, markFailed, markHandled, pendingFiles, recentAverages } from '../engine/sync'
-import { AuthNeeded, download, listFiles, signIn } from '../store/drive'
-import type { DriveFile, FolderName, Layout } from '../store/drive'
+import { parseOrders } from '../engine/orders'
+import type { OrdersReport } from '../engine/orders'
+import { applyGains, applyOrders, applyStatement, defaultAccountName, isSpreadsheetFile, keyOf, markFailed, markHandled, pendingFiles, recentAverages } from '../engine/sync'
+import { AuthNeeded, FOLDERS, download, listFiles, listFolders, signIn } from '../store/drive'
+import type { DriveFile, Layout } from '../store/drive'
 import type { AppState, BankAccount } from '../types'
 import { Field, Sheet, Toggle, today, uid } from './common'
 
@@ -36,15 +38,27 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
 
   const commit = (next: AppState) => { work.current = next; update(() => next) }
 
+  /**
+   * Bank Statements, the broker folders, any folder you made yourself directly in Arth/
+   * (e.g. "Groww MF Order History"), and one level of sub-folders inside those.
+   */
+  async function foldersToRead(): Promise<{ id: string; name: string }[]> {
+    const known = new Set<string>(FOLDERS)
+    const extra = (await listFolders(layout.root)).filter(f => !known.has(f.name))
+    const tops = [...GAINS_FOLDERS.map(n => ({ id: layout.folders[n], name: n as string })), ...extra.map(f => ({ id: f.id, name: f.name }))]
+    const subs = (await Promise.all(tops.map(async t => (await listFolders(t.id)).map(f => ({ id: f.id, name: `${t.name}/${f.name}` }))))).flat()
+    return [{ id: layout.folders[STATEMENT_FOLDER], name: STATEMENT_FOLDER }, ...tops, ...subs]
+  }
+
   async function run() {
     setFatal(null); setDone(false)
     try {
       const found: Found[] = []
-      for (const folder of [STATEMENT_FOLDER, ...GAINS_FOLDERS] as FolderName[]) {
-        const files = await listFiles(layout.folders[folder])
+      for (const { id, name } of await foldersToRead()) {
+        const files = await listFiles(id)
         // Outside Bank Statements only spreadsheets are read for now (CAS PDFs come later).
-        const usable = folder === STATEMENT_FOLDER ? files : files.filter(isSpreadsheetFile)
-        found.push(...pendingFiles(usable, work.current).map(file => ({ file, folder })))
+        const usable = name === STATEMENT_FOLDER ? files : files.filter(isSpreadsheetFile)
+        found.push(...pendingFiles(usable, work.current).map(file => ({ file, folder: name })))
       }
       if (!found.length) { setStatus('No new files.'); setDone(true); return }
       for (const [i, f] of found.entries()) {
@@ -67,6 +81,11 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
         commit(applyGains(work.current, f, report, uid(), today()))
         return { file: f.name, ok: true, note: gainsNote(report) }
       }
+      const orders = parseOrders(book)
+      if (orders) {
+        commit(applyOrders(work.current, f, orders, uid(), today()))
+        return { file: f.name, ok: true, note: ordersNote(orders) }
+      }
       const held = parseHoldings(book)
       if (held) {
         const next = applyHoldings(work.current, held)
@@ -74,7 +93,7 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
         commit(markHandled(next, f, 'Holdings'))
         return { file: f.name, ok: true, note: holdingsNote(held) }
       }
-      if (folder !== STATEMENT_FOLDER) return { file: f.name, ok: false, note: 'Not a Groww or Zerodha capital gains or holdings report' }
+      if (folder !== STATEMENT_FOLDER) return { file: f.name, ok: false, note: 'Not a Groww / Zerodha report Arth can read yet' }
       rows = largestSheet(book)
     } else {
       rows = await openWithPasswords(f, file)
@@ -130,7 +149,7 @@ export function SyncSheet({ s, update, layout, onClose }: { s: AppState; update:
   return (
     <Sheet title="Sync from Google Drive" onClose={onClose}>
       <div className="form">
-        <p className="small muted">Reads bank statements in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets), and Groww / Zerodha capital gains and holdings reports (Excel) in <b>Arth/Zerodha</b>, <b>Arth/Mutual Funds & Demat (CAS)</b> or <b>Arth/Other</b>. Files are read on this phone and are never sent anywhere else.</p>
+        <p className="small muted">Reads bank statements in <b>Arth/{STATEMENT_FOLDER}</b> (PDF, Excel, CSV or Google Sheets), and Groww / Zerodha capital gains, holdings and order history reports (Excel) in <b>Arth/Zerodha</b>, <b>Arth/Mutual Funds & Demat (CAS)</b> or <b>Arth/Other</b>, or any folder you add inside Arth. Files are read on this phone and are never sent anywhere else.</p>
         <p className="small"><b>{status}</b></p>
 
         {fatal && (
@@ -231,4 +250,11 @@ function holdingsNote(r: HoldingsReport) {
   const sum = r.holdings.reduce((a, h) => a + h.value, 0)
   const off = r.total && Math.abs(sum - r.total) > Math.max(1, r.total * 0.01) ? ` (report says ${inr(r.total)}; check it)` : ''
   return `${r.broker} ${r.kind === 'mf' ? 'mutual fund ' : r.kind === 'stocks' ? 'stock ' : ''}holdings on ${r.asOf}: ${r.holdings.length} holding${r.holdings.length === 1 ? '' : 's'}, ${inr(sum)}${off}`
+}
+
+/** "Groww MF orders Apr 2023 – Mar 2024: 14 purchases, 2 redemptions". */
+function ordersNote(r: OrdersReport) {
+  const m = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+  const buys = r.orders.filter(o => o.type === 'buy').length, sells = r.orders.length - buys
+  return `${r.broker} MF orders ${m(r.from)} – ${m(r.to)}: ${r.orders.length ? `${buys} purchase${buys === 1 ? '' : 's'}${sells ? `, ${sells} redemption${sells === 1 ? '' : 's'}` : ''}` : 'no orders'}`
 }

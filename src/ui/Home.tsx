@@ -1,4 +1,5 @@
 import { emergencyFund, inr, monthlySurplus, portfolioXirr, rankLoans, totals } from '../engine/finance'
+import { withOrderFlows } from '../engine/orders'
 import { CATEGORY_META, summarize } from '../engine/statement'
 import type { AppState } from '../types'
 import { Bar, colorAt, Donut, Empty } from './common'
@@ -51,7 +52,7 @@ export function Home({ s, go }: { s: AppState; go: (t: Tab) => void }) {
   const ef = emergencyFund(s)
   const cash = monthlySurplus(s)
   const loans = rankLoans(s)
-  const xr = portfolioXirr(s.assets)
+  const xr = portfolioXirr(withOrderFlows(s))
   const topLoan = loans.find(l => l.verdict === 'close_first' || l.verdict === 'prepay')
   const profileMissing = !s.profile.monthlyIncome || !s.profile.essentialExpenses
 

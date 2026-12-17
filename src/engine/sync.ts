@@ -2,6 +2,7 @@
 // statement is applied to the app state. No network or UI here, so it's easy to test.
 import type { AppState, Asset, BankAccount } from '../types'
 import type { GainsReport } from './capgains'
+import type { OrdersReport } from './orders'
 import { accountKey } from '../types'
 import type { Parsed } from './statement'
 import { summarize } from './statement'
@@ -20,9 +21,9 @@ export const isSpreadsheetFile = (f: SyncFile) =>
 /**
  * Bumped when Sync learns to read new kinds of file. A file that failed under an older
  * reader is tried once more. 2 = capital gains reports, 3 = Groww stocks P&L report,
- * 4 = holdings reports.
+ * 4 = holdings reports, 5 = mutual fund order history.
  */
-export const READER_VERSION = 4
+export const READER_VERSION = 5
 
 /** Files that are new, were replaced since the last sync, or failed under an older reader. Oldest first. */
 export function pendingFiles(files: SyncFile[], s: AppState): SyncFile[] {
@@ -108,4 +109,13 @@ export function recentAverages(s: AppState, months = 3) {
 /** Records a file as handled without importing anything from it (e.g. an older holdings report). */
 export function markHandled(s: AppState, file: SyncFile, note: string): AppState {
   return { ...s, driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'imported', note, reader: READER_VERSION } } }
+}
+
+/** Adds (or replaces, for the same Drive file) a mutual fund order history file. */
+export function applyOrders(s: AppState, file: SyncFile, report: OrdersReport, importId: string, today: string): AppState {
+  return {
+    ...s,
+    orders: [...s.orders.filter(o => o.driveFileId !== file.id), { id: importId, driveFileId: file.id, fileName: file.name, importedAt: today, report }],
+    driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'imported', importId, reader: READER_VERSION } },
+  }
 }

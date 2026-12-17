@@ -1,4 +1,5 @@
 import type { GainsSource } from './engine/capgains'
+import type { OrdersReport } from './engine/orders'
 import type { Txn } from './engine/statement'
 
 export type AssetType =
@@ -83,8 +84,12 @@ export interface AppState {
   pdfPasswords: string[]
   /** Capital gains reports (Groww / Zerodha) read from Drive. */
   gains: GainsImport[]
+  /** Mutual fund order history files (Groww), for lots, lock-ins and XIRR. */
+  orders: OrdersImport[]
   prefs: Prefs
 }
+
+export interface OrdersImport { id: string; driveFileId?: string; fileName: string; importedAt: string; report: OrdersReport }
 
 export interface Prefs {
   /** Minutes without taps (or in the background) before Arth asks for the passcode again. */
@@ -121,7 +126,7 @@ export interface StatementImport {
 export const migrate = (s: AppState): AppState => ({
   ...s, transactions: s.transactions ?? [], statements: s.statements ?? [],
   driveFiles: s.driveFiles ?? {}, accounts: s.accounts ?? {}, pdfPasswords: s.pdfPasswords ?? [],
-  gains: s.gains ?? [], prefs: s.prefs ?? { autoLockMin: 5 },
+  gains: s.gains ?? [], orders: s.orders ?? [], prefs: s.prefs ?? { autoLockMin: 5 },
 })
 
 export const ASSET_META: Record<AssetType, { label: string; cls: AssetClass; liquid: boolean }> = {
@@ -157,5 +162,5 @@ export const emptyState = (): AppState => ({
     taxRegime: 'new', taxSlabPct: 30,
   },
   assets: [], loans: [], goals: [], snapshots: [], transactions: [], statements: [],
-  driveFiles: {}, accounts: {}, pdfPasswords: [], gains: [], prefs: { autoLockMin: 5 },
+  driveFiles: {}, accounts: {}, pdfPasswords: [], gains: [], orders: [], prefs: { autoLockMin: 5 },
 })

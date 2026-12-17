@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { assetXirr, endMonth, inr, totals, yearsMonths } from '../engine/finance'
+import { fundHistories, withOrderFlows } from '../engine/orders'
+import type { FundHistory } from '../engine/orders'
 import { isElss, longDate, redeemability, redeemSummary } from '../engine/redeem'
 import type { RedeemStatus } from '../engine/redeem'
 import { ASSET_META, LOAN_LABEL } from '../types'
@@ -16,7 +18,7 @@ const MARKET = new Set<AssetType>(['stock', 'equity_mf', 'debt_mf', 'liquid_fund
 const TONE: Record<RedeemStatus, string> = { anytime: 'good', partly: 'warn', locked: 'bad', maturity: 'warn', sell: 'muted' }
 const shortDate = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
-function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onSave: (a: Asset) => void; onDelete?: () => void; onClose: () => void }) {
+function AssetForm({ initial, hist, onSave, onDelete, onClose }: { initial: Asset; hist?: FundHistory; onSave: (a: Asset) => void; onDelete?: () => void; onClose: () => void }) {
   const [a, setA] = useState<Asset>(initial)
   const set = (p: Partial<Asset>) => setA(x => ({ ...x, ...p }))
   const isDeposit = a.type === 'fd' || a.type === 'rd' || a.type === 'savings'
@@ -42,7 +44,9 @@ function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onS
             <input type="date" value={a.maturityDate ?? ''} onChange={e => set({ maturityDate: e.target.value || undefined })} />
           </Field>
         )}
-        {isElss(a) ? (
+        {isElss(a) && hist ? (
+          <p className="small muted">Lock-in dates come from your Groww order history ({hist.lots.length} purchase{hist.lots.length === 1 ? '' : 's'} still held, oldest {longDate(hist.lots[0].date)}, newest {longDate(hist.lots[hist.lots.length - 1].date)}).</p>
+        ) : isElss(a) ? (
           <>
             <Field label="First ELSS purchase" hint="Each purchase is locked for 3 years. Find dates in the fund's statement or Groww → the fund → Transactions.">
               <input type="date" value={a.firstBuy ?? ''} onChange={e => set({ firstBuy: e.target.value || undefined })} />
@@ -56,7 +60,7 @@ function AssetForm({ initial, onSave, onDelete, onClose }: { initial: Asset; onS
             <input type="date" value={a.lockedUntil ?? ''} onChange={e => set({ lockedUntil: e.target.value || undefined })} />
           </Field>
         )}
-        {(() => { const r = redeemability(a, today()); return <p className={`small ${TONE[r.status]}`}><b>{r.label}</b>{r.note ? <span className="muted"> · {r.note}</span> : null}</p> })()}
+        {(() => { const r = redeemability(a, today(), hist); return <p className={`small ${TONE[r.status]}`}><b>{r.label}</b>{r.note ? <span className="muted"> · {r.note}</span> : null}</p> })()}
         {!isDeposit && (
           <details className="flows" open={flows.length > 0}>
             <summary>Investments by date (for XIRR)</summary>
@@ -124,7 +128,9 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
   const maybeTwice = imported.length ? s.assets.filter(a => !a.holdingsGroup && (a.source ?? 'manual') === 'manual' && MARKET.has(a.type) && imported.some(i => i.type === a.type)) : []
 
   const now = today()
-  const rs = redeemSummary(s.assets, now)
+  const hist = fundHistories(s)
+  const rs = redeemSummary(s.assets, now, hist)
+  const flowed = new Map(withOrderFlows(s).map(a => [a.id, a]))
 
   return (
     <div className="stack">
@@ -133,7 +139,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
           <h3>When you can get your money</h3>
           <ul className="kv">
             <li><span>Redeemable anytime</span><b className="good">{inr(rs.anytime)}</b></li>
-            {rs.later.length > 0 && <li><span>Locked or until maturity</span><b className="warn">{inr(rs.later.reduce((x, l) => x + l.asset.value, 0))}</b></li>}
+            {rs.later.length > 0 && <li><span>Locked or until maturity</span><b className="warn">{inr(rs.later.reduce((x, l) => x + l.value, 0))}</b></li>}
             {rs.sell > 0 && <li><span>Only by selling (property)</span><b className="muted">{inr(rs.sell)}</b></li>}
           </ul>
           {rs.later.length > 0 && (
@@ -141,7 +147,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
               {rs.later.map(({ asset: a, r }) => (
                 <li key={a.id} className="tap" onClick={() => setEditA(a)}>
                   <div><b>{a.name}</b><span className={`small ${TONE[r.status]}`}>{r.label}</span></div>
-                  <div className="right"><b>{inr(a.value)}</b></div>
+                  <div className="right"><b>{inr(rs.later.find(l => l.asset.id === a.id)!.value)}</b>{r.nowValue ? <span className="muted small">of {inr(a.value)}</span> : null}</div>
                 </li>
               ))}
             </ul>
@@ -158,11 +164,12 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
         {grouped.length === 0 ? <Empty title="No assets yet" body="Add bank balances, FDs, mutual funds, stocks, gold, property and crypto, or sync Groww / Zerodha holdings reports from Drive." /> : (
           <ul className="list">
             {grouped.map(a => {
-              const xr = assetXirr(a)
+              const xr = assetXirr(flowed.get(a.id) ?? a)
+              const rd = redeemability(a, now, hist.get(a.id))
               const gain = a.invested ? a.value - a.invested : null
               return (
                 <li key={a.id} onClick={() => setEditA(a)} className="tap">
-                  <div><b>{a.name}</b><span className={`small ${TONE[redeemability(a, now).status]}`}>{redeemability(a, now).label}</span><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}{a.holdingsGroup ? ` · ${a.holdingsGroup.split('|')[0]}, ${shortDate(a.updatedAt)}` : ''}</span></div>
+                  <div><b>{a.name}</b><span className={`small ${TONE[rd.status]}`}>{rd.label}</span><span className="muted small">{ASSET_META[a.type].label}{a.rate ? ` · ${a.rate}%` : ''}{a.maturityDate ? ` · matures ${a.maturityDate}` : ''}{a.holdingsGroup ? ` · ${a.holdingsGroup.split('|')[0]}, ${shortDate(a.updatedAt)}` : ''}</span></div>
                   <div className="right">
                     <b>{inr(a.value)}</b>
                     <span className="small">
@@ -216,7 +223,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
       </section>
 
       {importing && <SyncSheet s={s} update={update} layout={layout} onClose={() => setImporting(false)} />}
-      {editA && <AssetForm initial={editA} onClose={() => setEditA(null)} onSave={saveA}
+      {editA && <AssetForm initial={editA} hist={hist.get(editA.id)} onClose={() => setEditA(null)} onSave={saveA}
         onDelete={s.assets.some(x => x.id === editA.id) ? () => { update(x => ({ ...x, assets: x.assets.filter(y => y.id !== editA.id) })); setEditA(null) } : undefined} />}
       {editL && <LoanForm initial={editL} onClose={() => setEditL(null)} onSave={saveL}
         onDelete={s.loans.some(x => x.id === editL.id) ? () => { update(x => ({ ...x, loans: x.loans.filter(y => y.id !== editL.id) })); setEditL(null) } : undefined} />}
