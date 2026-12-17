@@ -5,6 +5,7 @@
 // Recognised files:
 //   Groww   Mutual_Funds_Capital_Gains_Report_<from>_<to>.xlsx   (sheet "Capital gains")
 //   Groww   Stocks_Capital_Gains_Report_<ucc>_<from>_<to>.xlsx   (one sheet)
+//   Groww   Stocks_PnL_Report_<ucc>_<from>_<to>.xlsx             (sheets "Trade Level", "Scrip Level")
 //   Zerodha taxpnl-<client>-<fy>-Q1-Q4.xlsx                       (Console → Reports → Tax P&L)
 
 export type Cell = string | number | null | undefined
@@ -17,7 +18,7 @@ export interface Buckets {
   intraday: number   // speculative business income (slab)
   fno: number        // F&O, currency, commodity: non-speculative business income (slab)
   slabOther: number  // debt MF bought after 1 Apr 2023, short-term debt, non-equity ETFs (slab)
-  debtLT: number     // older debt MF held > 24 months (12.5%)
+  debtLT: number     // older debt MF held > 24 months, gold bonds / G-secs sold > 12 months (12.5%)
   dividends: number  // taxed at slab
 }
 
@@ -40,7 +41,7 @@ export const BUCKET_LABEL: Record<keyof Buckets, string> = {
   intraday: 'Intraday (speculative)',
   fno: 'F&O / currency / commodity',
   slabOther: 'Debt funds & other (at slab)',
-  debtLT: 'Older debt funds long-term',
+  debtLT: 'Debt funds / gold bonds long-term',
   dividends: 'Dividends',
 }
 
@@ -89,6 +90,26 @@ export const fyEnd = (fy: string) => `${Number(fy.slice(0, 4)) + 1}-03-31`
 
 const dmyToIso = (d: string) => { const [dd, mm, yy] = d.split(/[-/]/); return `${yy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}` }
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+/** A trade date as ISO: Excel serial, "2025-06-01", "01-06-2025", "01/06/2025" or "01 Jun 2025". */
+export function toIso(c: Cell): string | null {
+  if (typeof c === 'number' && c > 20000 && c < 80000) return new Date(Date.UTC(1899, 11, 30) + c * 86400000).toISOString().slice(0, 10)
+  const s = text(c)
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`
+  m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/)
+  if (m) return dmyToIso(s)
+  m = s.match(/^(\d{1,2})[ -]([a-z]{3})[a-z]*[ -,]*(\d{4})$/i)
+  if (m && MONTHS.includes(m[2].toLowerCase())) return `${m[3]}-${String(MONTHS.indexOf(m[2].toLowerCase()) + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`
+  return null
+}
+
+/** Held more than 12 months (sold after the first anniversary of the buy date). */
+const heldOverAYear = (buy: string, sell: string) => {
+  const anniv = `${Number(buy.slice(0, 4)) + 1}${buy.slice(4)}`
+  return sell > anniv
+}
+
 // ---------- Groww ----------
 
 function growwMf(book: Book): GainsReport | null {
@@ -124,6 +145,37 @@ function growwStocks(book: Book): GainsReport | null {
     return { broker: 'Groww', kind: 'stocks', fy: fyOf(to), from, to, buckets: b }
   }
   return null
+}
+
+/**
+ * Groww's Stocks P&L report gives one realised P&L figure, so each realised trade is
+ * bucketed by its own dates: same day = intraday, > 12 months = long-term, else short-term.
+ * Government securities and gold bonds (ISIN IN00…) aren't listed equity: short-term at
+ * slab, long-term at 12.5% without the ₹1.25L exemption.
+ */
+function growwStocksPnl(book: Book): GainsReport | null {
+  const rows = book['Trade Level'] ?? Object.values(book)[0]
+  const m = rows && findText(rows, /p&l statement for stocks from (\d{2}-\d{2}-\d{4}) to (\d{2}-\d{2}-\d{4})/i)
+  if (!rows || !m) return null
+  const from = dmyToIso(m[1]), to = dmyToIso(m[2])
+  const b = { ...EMPTY_BUCKETS }
+  let section = '', cols: Record<string, number> = {}
+  for (const r of rows) {
+    const first = norm(r[0])
+    if (first === 'realised trades' || first === 'unrealised trades' || first.startsWith('disclaimer')) { section = first; cols = {}; continue }
+    if (section !== 'realised trades') continue
+    if (first === 'stock name') { r.forEach((c, i) => { cols[norm(c)] = i }); continue }
+    const pnl = num(r[cols['realised p&l']])
+    if (pnl === null || !first) continue
+    const buy = toIso(r[cols['buy date']]), sell = toIso(r[cols['sell date']])
+    const isin = text(r[cols['isin']]).toUpperCase()
+    const lt = buy && sell ? heldOverAYear(buy, sell) : false
+    if (isin.startsWith('IN00')) { if (lt) b.debtLT += pnl; else b.slabOther += pnl }
+    else if (buy && sell && buy === sell) b.intraday += pnl
+    else if (lt) b.eqLT += pnl
+    else b.eqST += pnl
+  }
+  return { broker: 'Groww', kind: 'stocks', fy: fyOf(to), from, to, buckets: b }
 }
 
 // ---------- Zerodha ----------
@@ -174,7 +226,7 @@ function dividendTotal(rows: Cell[][]): number {
 
 /** Recognises a Groww or Zerodha capital gains report; null if the workbook is something else. */
 export function parseGains(book: Book): GainsReport | null {
-  return zerodhaTaxPnl(book) ?? growwMf(book) ?? growwStocks(book)
+  return zerodhaTaxPnl(book) ?? growwMf(book) ?? growwStocks(book) ?? growwStocksPnl(book)
 }
 
 // ---------- combining reports and estimating tax ----------
@@ -249,7 +301,7 @@ export function estimateTax(b: Buckets, fy: string, slabPct: number): TaxEstimat
   const lines: TaxLine[] = [
     { label: 'Equity STCG (Sec 111A)', base: Math.max(0, st), rate: r.st },
     { label: `Equity LTCG above ${inrPlain(r.exempt)} (Sec 112A)`, base: Math.max(0, ltcgUsed - r.exempt), rate: r.lt },
-    { label: 'Older debt funds LTCG', base: Math.max(0, dlt), rate: r.debtLt },
+    { label: 'Older debt funds / gold bonds LTCG', base: Math.max(0, dlt), rate: r.debtLt },
     { label: 'At your slab: intraday, F&O, debt/other, dividends', base: slabBase, rate: slabPct },
   ].map(l => ({ ...l, tax: Math.round(l.base * l.rate / 100) }))
   const tax = lines.reduce((a, l) => a + l.tax, 0)

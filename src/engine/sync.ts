@@ -19,9 +19,9 @@ export const isSpreadsheetFile = (f: SyncFile) =>
 
 /**
  * Bumped when Sync learns to read new kinds of file. A file that failed under an older
- * reader is tried once more. 2 = capital gains reports.
+ * reader is tried once more. 2 = capital gains reports, 3 = Groww stocks P&L report.
  */
-export const READER_VERSION = 2
+export const READER_VERSION = 3
 
 /** Files that are new, were replaced since the last sync, or failed under an older reader. Oldest first. */
 export function pendingFiles(files: SyncFile[], s: AppState): SyncFile[] {

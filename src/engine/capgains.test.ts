@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emptyState } from '../types'
-import { addBuckets, estimateTax, fyOf, num, parseGains, reportsForFy, EMPTY_BUCKETS } from './capgains'
+import { addBuckets, estimateTax, fyOf, num, parseGains, reportsForFy, toIso, EMPTY_BUCKETS } from './capgains'
 import type { Book, GainsSource } from './capgains'
 import { applyGains, markFailed, pendingFiles, READER_VERSION } from './sync'
 
@@ -74,6 +74,30 @@ describe('parseGains', () => {
     expect(r.buckets).toEqual({ intraday: 100, eqST: -4000, eqLT: 152000, slabOther: 775, debtLT: 0, fno: -1000, dividends: 60 })
   })
 
+  it('reads a Groww stocks P&L report, bucketing each realised trade by its dates', () => {
+    const head = ['Stock name', 'ISIN', 'Quantity', 'Buy date', 'Buy price', 'Buy value', 'Sell date', 'Sell price', 'Sell value', 'Realised P&L', 'Remark']
+    const pnl: Book = {
+      'Trade Level': [
+        ['Name', 'Test User'], ['Unique Client Code', 1234],
+        ['P&L Statement for stocks from 01-04-2026 TO 16-12-2026'],
+        ['Summary'], ['Realised P&L', 1234], ['Charges'], ['Exchange Transaction Charges', 1],
+        ['Realised trades'], head,
+        ['ABC LTD', 'INE000A01010', 1, '05-05-2026', 10, 10, '05-05-2026', 11, 11, 100, ''],   // same day → intraday
+        ['DEF LTD', 'INE000B01010', 1, '2026-01-10', 10, 10, '2026-07-01', 11, 11, 200, ''],   // < 1 year → STCG
+        ['GHI LTD', 'INE000C01010', 1, '01 Jun 2024', 10, 10, '02 Jun 2026', 11, 11, 300, ''], // > 1 year → LTCG
+        ['SGBAUG28', 'IN0020200000', 1, 45000, 10, 10, 46200, 11, 11, 400, ''],               // gold bond, Excel dates, > 1 year
+        ['Unrealised trades'],
+        ['Stock name', 'ISIN', 'Quantity', 'Buy date', 'Buy price', 'Buy value', 'Closing date', 'Closing price', 'Closing value', 'Unrealised P&L', 'Remark'],
+        ['JKL LTD', 'INE000D01010', 1, '2026-01-01', 10, 10, '2026-12-16', 50, 50, 9999, ''],
+        ['Disclaimer:'],
+      ],
+      'Scrip Level': [['Realised']],
+    }
+    const r = parseGains(pnl)!
+    expect(r).toMatchObject({ broker: 'Groww', kind: 'stocks', fy: '2026-27', from: '2026-04-01', to: '2026-12-16' })
+    expect(r.buckets).toMatchObject({ intraday: 100, eqST: 200, eqLT: 300, debtLT: 400, slabOther: 0 })
+  })
+
   it('returns null for a bank statement or anything else', () => {
     expect(parseGains({ Sheet1: [['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance'], ['01/04/2026', 'UPI', 10, '', 90]] })).toBeNull()
   })
@@ -85,6 +109,13 @@ describe('helpers', () => {
     expect(num('(1,200)')).toBe(-1200)
     expect(num('-45')).toBe(-45)
     expect(num('abc')).toBeNull()
+  })
+  it('reads trade dates in the formats brokers use', () => {
+    expect(toIso('2026-07-01')).toBe('2026-07-01')
+    expect(toIso('1-7-2026')).toBe('2026-07-01')
+    expect(toIso('01 Jul 2026')).toBe('2026-07-01')
+    expect(toIso(46204)).toBe('2026-07-01')
+    expect(toIso('soon')).toBeNull()
   })
   it('works out the financial year', () => {
     expect(fyOf('2026-03-31')).toBe('2025-26')
