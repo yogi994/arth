@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Asset, Loan } from '../types'
-import { equity, monthsBetween, propertyCost, propertyValue, valueAgeMonths, withoutHome } from './property'
+import { equity, linkLoan, linkedLoanIds, propertyOfLoan, monthsBetween, propertyCost, propertyValue, valueAgeMonths, withoutHome } from './property'
 
 const flat: Asset = {
   id: 'flat', type: 'real_estate', name: 'Flat', value: 12_000_000, updatedAt: '2026-12-17',
@@ -19,7 +19,9 @@ describe('property', () => {
   })
 
   it('shows equity after the linked loan', () => {
-    expect(equity(flat, [homeLoan, car])).toMatchObject({ equity: 7_000_000, loan: { id: 'hl' } })
+    expect(equity(flat, [homeLoan, car])).toMatchObject({ equity: 7_000_000, owed: 5_000_000, loans: [{ id: 'hl' }] })
+    const topUp: Loan = { ...car, id: 'tu', type: 'home', name: 'Top-up', outstanding: 1_000_000 }
+    expect(equity({ ...flat, property: { loanIds: ['hl', 'tu'] } }, [homeLoan, car, topUp]).equity).toBe(6_000_000)
     expect(equity({ ...flat, property: { ...flat.property, loanId: undefined } }, [homeLoan]).equity).toBe(12_000_000)
   })
 
@@ -35,5 +37,22 @@ describe('property', () => {
     expect(monthsBetween('2026-06-01', '2026-12-17')).toBe(6)
     expect(monthsBetween('2026-06-18', '2026-12-17')).toBe(5)
     expect(valueAgeMonths(flat, '2026-12-17')).toBe(6)
+  })
+
+  it('adds renovation to the cost', () => {
+    const p = { ...flat.property, improvements: [{ id: 'r', date: '2028-05-01', desc: 'Kitchen', amount: 400_000 }] }
+    expect(propertyCost(p)).toBe(11_700_000)
+    expect(propertyCost({ improvements: [{ id: 'r', date: '2028-05-01', desc: 'Paint', amount: 50_000 }] })).toBe(50_000)
+  })
+
+  it('links a loan to one property from the loan side', () => {
+    const other: Asset = { ...flat, id: 'plot', property: {} }
+    let as = linkLoan([flat, other, fund], 'hl', 'plot')
+    expect(linkedLoanIds(as[0].property)).toEqual([])
+    expect(linkedLoanIds(as[1].property)).toEqual(['hl'])
+    expect(propertyOfLoan(as, 'hl')?.id).toBe('plot')
+    as = linkLoan(as, 'hl', undefined)
+    expect(propertyOfLoan(as, 'hl')).toBeUndefined()
+    expect(as[2]).toBe(fund)
   })
 })
