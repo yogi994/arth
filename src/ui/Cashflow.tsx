@@ -26,6 +26,7 @@ export function CashflowCard({ s }: { s: AppState }) {
         {avg.emi > 0 && <li><span>EMIs</span><b>{inr(avg.emi)}</b></li>}
         <li><span>Left to save</span><b className={avg.net >= 0 ? 'good' : 'bad'}>{inr(avg.net)}{avg.rate !== null ? ` · ${avg.rate.toFixed(0)}%` : ''}</b></li>
       </ul>
+      {avg.salary === 0 && avg.earned > 0 && <p className="notice small">No salary found in these months. Add the companies you've worked for under Settings → Salary comes from.</p>}
       <p className="small muted">Tap for month by month, categories and where it goes →</p>
       {open && <CashflowSheet s={s} onClose={() => setOpen(false)} />}
     </section>

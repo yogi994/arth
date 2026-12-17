@@ -96,6 +96,8 @@ export interface OrdersImport { id: string; driveFileId?: string; fileName: stri
 export interface Prefs {
   /** Minutes without taps (or in the background) before Arth asks for the passcode again. */
   autoLockMin: number
+  /** Companies you've worked for: their credits count as salary. */
+  employers?: string[]
 }
 export const AUTO_LOCK_CHOICES = [5, 15, 30] as const
 

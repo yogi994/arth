@@ -1,5 +1,6 @@
 // Pure helpers for "Sync from Drive": which files need reading, and how a parsed
 // statement is applied to the app state. No network or UI here, so it's easy to test.
+import { categoryWith } from './salary'
 import type { AppState, Asset, BankAccount } from '../types'
 import type { GainsReport } from './capgains'
 import type { OrdersReport } from './orders'
@@ -59,7 +60,8 @@ export function applyStatement(s: AppState, file: SyncFile, parsed: Parsed, acco
   let statements = prev ? s.statements.filter(x => x.id !== prev) : s.statements
 
   const known = new Set(transactions.map(t => t.id))
-  const fresh = parsed.txns.filter(t => !known.has(t.id)).map(t => ({ ...t, account: account.name, importId }))
+  const employers = s.prefs?.employers ?? []
+  const fresh = parsed.txns.filter(t => !known.has(t.id)).map(t => ({ ...t, category: categoryWith(t, employers), account: account.name, importId }))
   transactions = [...transactions, ...fresh].sort((a, b) => a.date.localeCompare(b.date))
 
   let assets = s.assets

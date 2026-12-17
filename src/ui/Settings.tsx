@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { AUTO_LOCK_CHOICES } from '../types'
 import type { AppState, Profile } from '../types'
+import { applyEmployers, salaryGuesses, shortEmployer } from '../engine/salary'
+import { inr } from '../engine/finance'
 import { Field, Num, Toggle } from './common'
 
 type Update = (fn: (s: AppState) => AppState) => void
@@ -13,6 +15,12 @@ export function Settings({ s, update, onLock, onExport, onChangePass, onDisconne
   const set = (x: Partial<Profile>) => update(st => ({ ...st, profile: { ...st.profile, ...x } }))
   const [np, setNp] = useState('')
   const [msg, setMsg] = useState('')
+  const [emp, setEmp] = useState('')
+  const employers = s.prefs.employers ?? []
+  const setEmployers = (list: string[]) => update(st => applyEmployers({ ...st, prefs: { ...st.prefs, employers: list } }))
+  const addEmployer = (name: string) => { const n = name.trim(); if (n && !employers.some(e => e.toLowerCase() === n.toLowerCase())) setEmployers([...employers, n]); setEmp('') }
+  const guesses = salaryGuesses(s.transactions, employers)
+  const salaryCount = s.transactions.filter(t => t.category === 'salary').length
 
   return (
     <div className="stack">
@@ -25,6 +33,23 @@ export function Settings({ s, update, onLock, onExport, onChangePass, onDisconne
         </Field>
         <Field label="Other monthly spending (₹)" hint="Eating out, shopping, travel, subscriptions."><Num value={p.otherExpenses} onChange={v => set({ otherExpenses: v })} /></Field>
         <Field label="People who depend on your income"><Num value={p.dependents} onChange={v => set({ dependents: v })} /></Field>
+        <Field label="Salary comes from" hint={`Companies you've worked for. Credits from them in your bank statements count as salary, even when the bank doesn't write "SALARY". ${salaryCount} salary credits found so far.`}>
+          <div className="checks">
+            {employers.map(e => (
+              <div key={e} className="row split"><span>{e}</span><button type="button" className="link" onClick={() => setEmployers(employers.filter(x => x !== e))}>Remove</button></div>
+            ))}
+            <div className="row gap">
+              <input placeholder="e.g. Acme Technologies" value={emp} onChange={e => setEmp(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addEmployer(emp) } }} />
+              <button type="button" className="sm" onClick={() => addEmployer(emp)}>Add</button>
+            </div>
+            {guesses.slice(0, 4).map(g => (
+              <div key={g.name} className="notice small row split">
+                <span>Looks like salary: <b>{g.name}</b> · {g.months} months, about {inr(g.typical)}</span>
+                <button type="button" className="sm" onClick={() => addEmployer(shortEmployer(g.name))}>It's salary</button>
+              </div>
+            ))}
+          </div>
+        </Field>
         <Toggle label="Income is stable (salaried)" checked={p.incomeStable} onChange={v => set({ incomeStable: v })} />
         <Toggle label="Have health insurance" checked={p.hasHealthInsurance} onChange={v => set({ hasHealthInsurance: v })} />
         <Toggle label="Have term life insurance" checked={p.hasTermInsurance} onChange={v => set({ hasTermInsurance: v })} />
