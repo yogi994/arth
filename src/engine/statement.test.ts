@@ -181,3 +181,32 @@ describe('detectAccountNo', () => {
     expect(detectAccountNo('Statement of transactions 01/04/2026 to 30/04/2026')).toBeNull()
   })
 })
+
+describe('HSBC and header-less downloads', () => {
+  it('reads compact HSBC dates', () => {
+    expect(parseDate('01NOV26')).toBe('2026-11-01')
+    expect(parseDate('01Nov2026')).toBe('2026-11-01')
+    expect(parseDate('01-Nov-2026')).toBe('2026-11-01')
+  })
+
+  it('reads an HSBC statement and takes the bank from the page top, not a narration', () => {
+    const rows = [
+      ['The Hongkong and Shanghai Banking Corporation Limited'], ['HSBC Premier Savings Account', 'Account number 123-456789-006'],
+      ['Date', 'Transaction Details', 'Deposits', 'Withdrawals', 'Balance'],
+      ['01NOV26', 'NEFT CR-HDFC0000001-HDFC BANK LTD-SELF', '20,000.00', '', '1,20,000.00'],
+      ['03NOV26', 'UPI-ZEPTO-zepto@ybl', '', '650.00', '1,19,350.00'],
+    ]
+    const p = parseRows(rows)
+    expect(p.bank).toBe('HSBC')
+    expect(p.accountNo).toBe('9006')
+    expect(p.txns.map(t => [t.date, t.amount])).toEqual([['2026-11-01', 20000], ['2026-11-03', -650]])
+  })
+
+  it('works out the columns of a CSV with no header row', () => {
+    const p = parseRows(parseCsv('05/11/2026,"UPI-SWIGGY-swiggy@icici",-400.00,99600.00\n01/11/2026,"NEFT CR-ICIC0000104-ACME TECHNOLOGIES PVT LTD",150000.00,100000.00\n07/11/2026,"ATM CASH WDL",-2000.00,97600.00'))
+    expect(p.txns.map(t => [t.date, t.amount, t.balance])).toEqual([
+      ['2026-11-05', -400, 99600], ['2026-11-01', 150000, 100000], ['2026-11-07', -2000, 97600],
+    ])
+  })
+})
+

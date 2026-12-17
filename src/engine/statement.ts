@@ -58,7 +58,7 @@ const iso = (y: number, m: number, d: number) => {
   return `${y}-${pad(m)}-${pad(d)}`
 }
 
-/** Parses Indian bank date formats: 05/04/2026, 05-04-26, 05-Apr-2026, 05 Apr 26, 2026-04-05, Excel serials. */
+/** Parses Indian bank date formats: 05/04/2026, 05-04-26, 05-Apr-2026, 05 Apr 26, 05APR26 (HSBC), 2026-04-05, Excel serials. */
 export function parseDate(raw: string | number | undefined): string | null {
   if (raw === undefined || raw === null) return null
   if (typeof raw === 'number') {
@@ -73,7 +73,7 @@ export function parseDate(raw: string | number | undefined): string | null {
   if (m) return iso(+m[1], +m[2], +m[3])
   m = s.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{2,4})\b/)
   if (m) return iso(+m[3], +m[2], +m[1])
-  m = s.match(/^(\d{1,2})[-/. ]?([a-z]{3,4})[a-z]*[-/., ]+(\d{2,4})\b/)
+  m = s.match(/^(\d{1,2})[-/. ]?([a-z]{3,4})[a-z]*[-/., ]*(\d{2,4})\b/)
   if (m && MONTHS[m[2]]) return iso(+m[3], MONTHS[m[2]], +m[1])
   m = s.match(/^([a-z]{3,4})[a-z]* (\d{1,2}),? (\d{4})\b/)
   if (m && MONTHS[m[1]]) return iso(+m[3], MONTHS[m[1]], +m[2])
@@ -142,6 +142,28 @@ export function roleOf(header: string): Role | null {
 }
 
 export interface ColumnMap { date: number; desc: number; debit?: number; credit?: number; amount?: number; drcr?: number; balance?: number }
+
+/**
+ * For downloads with no header row (HSBC's CSV is just date, description, amount[, balance]):
+ * works the columns out from the data. Returns index -1 so every row is read.
+ */
+export function guessHeader(rows: (string | number)[][]): { index: number; map: ColumnMap } | null {
+  const sample = rows.filter(r => r.some(c => String(c ?? '').trim())).slice(0, 15)
+  if (sample.length < 2) return null
+  const width = Math.max(...sample.map(r => r.length))
+  const share = (test: (c: string | number) => boolean, i: number) => sample.filter(r => r[i] !== undefined && test(r[i])).length / sample.length
+  const isDate = (c: string | number) => !!parseDate(c)
+  const isAmt = (c: string | number) => parseAmount(c) !== null && !parseDate(c)
+  const date = [...Array(width).keys()].find(i => share(isDate, i) >= 0.8)
+  if (date === undefined) return null
+  const nums = [...Array(width).keys()].filter(i => i !== date && share(isAmt, i) >= 0.6)
+  if (!nums.length) return null
+  const text = [...Array(width).keys()].filter(i => i !== date && !nums.includes(i))
+    .sort((a, b) => sample.reduce((s, r) => s + String(r[b] ?? '').length, 0) - sample.reduce((s, r) => s + String(r[a] ?? '').length, 0))
+  const map: ColumnMap = { date, desc: text[0] ?? -1, amount: nums[0] }
+  if (nums.length > 1) map.balance = nums.at(-1)
+  return { index: -1, map }
+}
 
 /** Finds the header row (first row with a date column + an amount-ish column) and maps columns to roles. */
 export function findHeader(rows: (string | number)[][]): { index: number; map: ColumnMap } | null {
@@ -233,6 +255,8 @@ const BANKS: [string, RegExp][] = [
   ['Axis Bank', /axis bank/i], ['Kotak Mahindra Bank', /kotak/i], ['IDFC FIRST Bank', /idfc/i], ['Yes Bank', /yes bank/i],
   ['IndusInd Bank', /indusind/i], ['Punjab National Bank', /punjab national/i], ['Bank of Baroda', /bank of baroda/i],
   ['Federal Bank', /federal bank/i], ['AU Small Finance Bank', /\bau small/i], ['Canara Bank', /canara/i], ['Union Bank', /union bank/i],
+  ['HSBC', /\bhsbc\b|hongkong and shanghai/i], ['Standard Chartered', /standard chartered|\bscb\b/i], ['Citibank', /citibank|\bciti\b/i],
+  ['DBS Bank', /\bdbs\b/i], ['RBL Bank', /\brbl\b|ratnakar/i], ['IDBI Bank', /\bidbi\b/i], ['Bank of India', /bank of india/i], ['Indian Bank', /indian bank\b/i],
 ]
 export const detectBank = (text: string) => BANKS.find(([, re]) => re.test(text))?.[0] ?? null
 
@@ -253,10 +277,13 @@ const FOOTER = /closing balance includes|contents of this statement|registered o
 
 export function parseRows(rows: (string | number)[][], account = 'Bank account'): Parsed {
   const warnings: string[] = []
-  const flat = rows.slice(0, 40).map(r => r.join(' ')).join(' ')
+  const head = findHeader(rows) ?? guessHeader(rows)
+  // Bank and account number come from the page top, not from narrations (an HSBC statement
+  // can mention "HDFC BANK" in a transfer). Fall back to the first rows when there's no top.
+  const top = head && head.index > 0 ? rows.slice(0, head.index) : rows.slice(0, 40)
+  const flat = top.map(r => r.join(' ')).join(' ')
   const bank = detectBank(flat)
   const accountNo = detectAccountNo(flat)
-  const head = findHeader(rows)
   if (!head) return { txns: [], bank, accountNo, warnings: ['Could not find the transactions table (no Date / Amount header).'] }
   const { map } = head
 
@@ -298,6 +325,9 @@ export function parseRows(rows: (string | number)[][], account = 'Bank account')
     raws.push({ date, desc, mag, sign, balance })
   }
 
+  // A single amount column that writes debits with a minus (HSBC CSV): no sign means credit.
+  if (map.amount !== undefined && map.drcr === undefined && raws.some(r => r.sign === -1) && !raws.some(r => r.sign === 1))
+    raws.forEach(r => { if (!r.sign) r.sign = 1 })
   // Resolve unsigned amounts from the running balance: balance = older row's balance ± amount.
   const newestFirst = raws.length > 1 && raws[0].date > raws.at(-1)!.date
   const close = (a: number, b: number) => Math.abs(a - b) < 0.011
