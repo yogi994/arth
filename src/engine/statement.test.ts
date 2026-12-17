@@ -123,6 +123,34 @@ describe('itemsToRows (PDF)', () => {
     ]
     expect(parseRows(itemsToRows(items)).txns.map(t => t.amount)).toEqual([50000, -300, 1000, 12])
   })
+  it('reads every page of an HDFC-style statement, past page footers and repeated headers', () => {
+    const it = (str: string, x: number, y: number, page: number): TextItem => ({ str, x, y, w: str.length * 5, page })
+    const head = (pg: number, y: number) => [it('Date', 20, y, pg), it('Narration', 80, y, pg), it('Chq./Ref.No.', 260, y, pg), it('Value Dt', 330, y, pg),
+      it('Withdrawal Amt.', 380, y, pg), it('Deposit Amt.', 470, y, pg), it('Closing Balance', 550, y, pg)]
+    const row = (pg: number, y: number, d: string, n: string, w: string, c: string, b: string) => [it(d, 20, y, pg), it(n, 80, y, pg),
+      ...(w ? [it(w, 380, y, pg)] : []), ...(c ? [it(c, 470, y, pg)] : []), it(b, 550, y, pg)]
+    const footer = (pg: number) => [it('HDFC BANK LIMITED', 20, 60, pg), it('*Closing balance includes funds earmarked for hold and uncleared funds', 20, 50, pg),
+      it('Contents of this statement will be considered correct if no error is reported within 30 days of receipt of statement.', 20, 40, pg)]
+    const items = [
+      it('HDFC BANK Ltd.', 20, 820, 1), it('Account No : 50100012345170', 300, 800, 1), ...head(1, 700),
+      ...row(1, 680, '01/11/26', 'SALARY ACME CORP', '', '1,50,000.00', '1,60,000.00'),
+      ...row(1, 660, '02/11/26', 'UPI-SWIGGY-SWIGGY@ICICI', '400.00', '', '1,59,600.00'), it('ORDER 12345', 80, 650, 1),
+      ...footer(1),
+      it('Page No .: 2', 450, 820, 2), it('Statement of account', 20, 800, 2), it('MR YOGESH', 20, 790, 2), it('A/C Open Date : 12/03/2015', 300, 780, 2), ...head(2, 700),
+      ...row(2, 680, '05/11/26', 'ACH D- HDFC HOME LOAN EMI', '45,000.00', '', '1,14,600.00'),
+      ...row(2, 660, '10/11/26', 'UPI-BLINKIT-BLINKIT@HDFC', '1,200.00', '', '1,13,400.00'),
+      ...footer(2),
+      it('Page No .: 3', 450, 820, 3), ...head(3, 700),
+      ...row(3, 680, '28/11/26', 'NEFT CR-INTEREST', '', '12.00', '1,13,412.00'),
+      it('STATEMENT SUMMARY :-', 20, 640, 3), it('Opening Balance', 20, 620, 3), it('10,000.00', 20, 600, 3),
+      ...footer(3),
+    ]
+    const p = parseRows(itemsToRows(items))
+    expect(p.txns.map(t => t.amount)).toEqual([150000, -400, -45000, -1200, 12])
+    expect(p.txns[1].desc).toBe('UPI-SWIGGY-SWIGGY@ICICI ORDER 12345')
+    expect(p.txns.every(t => !/BANK LIMITED|Closing balance|Page No|YOGESH/i.test(t.desc))).toBe(true)
+    expect(p.closing).toEqual({ date: '2026-11-28', balance: 113412 })
+  })
 })
 
 describe('summarize', () => {

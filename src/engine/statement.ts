@@ -246,6 +246,11 @@ export function detectAccountNo(text: string): string | null {
   return null
 }
 
+/** Marks where a new PDF page starts in the rows itemsToRows builds. */
+export const PAGE_BREAK = '\u0000page'
+/** Page furniture printed on every page: never part of a narration. */
+const FOOTER = /closing balance includes|contents of this statement|registered office|page\s*no|statement of account|generated (on|by)|computer generated|does not require.*signature|gstin|hdfc bank limited|state account no|customer id|ifsc|micr|branch (code|address)|nomination|a\/c open date|account (status|type)|^\*/i
+
 export function parseRows(rows: (string | number)[][], account = 'Bank account'): Parsed {
   const warnings: string[] = []
   const flat = rows.slice(0, 40).map(r => r.join(' ')).join(' ')
@@ -257,20 +262,24 @@ export function parseRows(rows: (string | number)[][], account = 'Bank account')
 
   type Raw = { date: string; desc: string; mag: number; sign?: 1 | -1; balance?: number }
   const raws: Raw[] = []
+  let pageTop = false // between a page break and that page's first transaction: page header lines
   for (const r of rows.slice(head.index + 1)) {
+    if (r[0] === PAGE_BREAK) { pageTop = true; continue }
     const cell = (i?: number) => (i === undefined || i < 0 ? undefined : r[i])
     const date = parseDate(cell(map.date) as string | number)
     const desc = String(cell(map.desc) ?? '').replace(/\s+/g, ' ').trim()
     if (!date) {
+      const line = r.join(' ').replace(/\s+/g, ' ').trim()
+      // A short summary heading ends the table. Long lines that merely mention "closing balance"
+      // (HDFC prints one at the foot of every page) don't.
+      if (raws.length && /^(statement summary|grand total|end of statement|closing balance)\b/i.test(line) && line.split(' ').length <= 8) break
+      if (pageTop || FOOTER.test(line) || /opening balance/i.test(line)) continue
       // Continuation of a wrapped narration line
-      if (raws.length && /closing balance|statement summary|grand total|end of statement|opening balance/i.test(r.join(' '))) {
-        if (/opening balance/i.test(r.join(' '))) continue
-        break
-      }
       const last = raws.at(-1)
       if (last && desc && !r.some((c, i) => i !== map.desc && parseAmount(c as string))) last.desc = `${last.desc} ${desc}`.trim()
       continue
     }
+    pageTop = false
     let mag = 0, sign: 1 | -1 | undefined
     const dr = parseAmount(cell(map.debit) as string), cr = parseAmount(cell(map.credit) as string)
     if (dr && dr.value) { mag = dr.value; sign = -1 }
@@ -362,14 +371,14 @@ export function itemsToRows(items: TextItem[]): string[][] {
   const isNum = (t: string) => parseAmount(t) !== null && !parseDate(t)
 
   const body = lines.slice(headerIdx + 1)
-    .map(l => cellsOf(l, 3))
-    .filter(cells => cells.map(c => roleOf(c.str)).filter(Boolean).length < 3) // drop repeated headers on later pages
+    .map(l => ({ page: l[0].page, cells: cellsOf(l, 3) }))
+    .filter(({ cells }) => cells.map(c => roleOf(c.str)).filter(Boolean).length < 3) // drop repeated headers on later pages
 
   // Amounts are right-aligned, so learn each numeric column's right edge from rows that map cleanly,
   // then snap every number to the column whose edge it lines up with. Short numbers that sit
   // between two headers otherwise land in the wrong column.
   const edges: number[][] = header.map(() => [])
-  for (const cells of body) for (const c of cells) if (isNum(c.str)) edges[byOverlap(c)].push(c.x1)
+  for (const { cells } of body) for (const c of cells) if (isNum(c.str)) edges[byOverlap(c)].push(c.x1)
   const anchor = edges.map(e => {
     if (e.length < 3) return null
     const r = e.map(x => Math.round(x)).sort((m, n) => m - n)
@@ -378,7 +387,9 @@ export function itemsToRows(items: TextItem[]): string[][] {
 
   const out: string[][] = lines.slice(0, headerIdx).map(l => cellsOf(l).map(c => c.str))
   out.push(header.map(h => h.str))
-  for (const cells of body) {
+  let page = lines[headerIdx][0].page
+  for (const { page: pg, cells } of body) {
+    if (pg !== page) { out.push([PAGE_BREAK]); page = pg }
     const row = header.map(() => '')
     for (const c of cells) {
       let col = byOverlap(c)

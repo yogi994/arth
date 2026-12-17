@@ -21,9 +21,12 @@ export const isSpreadsheetFile = (f: SyncFile) =>
 /**
  * Bumped when Sync learns to read new kinds of file. A file that failed under an older
  * reader is tried once more. 2 = capital gains reports, 3 = Groww stocks P&L report,
- * 4 = holdings reports, 5 = mutual fund order history.
+ * 4 = holdings reports, 5 = mutual fund order history, 6 = multi-page bank statements.
  */
-export const READER_VERSION = 5
+export const READER_VERSION = 6
+
+/** Bank statements read before this reader stopped at HDFC's page-1 footer: read them again once. */
+export const STATEMENT_READER = 6
 
 /** Files that are new, were replaced since the last sync, or failed under an older reader. Oldest first. */
 export function pendingFiles(files: SyncFile[], s: AppState): SyncFile[] {
@@ -31,7 +34,10 @@ export function pendingFiles(files: SyncFile[], s: AppState): SyncFile[] {
     .filter(isStatementFile)
     .filter(f => {
       const seen = s.driveFiles[f.id]
-      return !seen || seen.modifiedTime !== f.modifiedTime || (seen.status === 'failed' && (seen.reader ?? 1) < READER_VERSION)
+      if (!seen || seen.modifiedTime !== f.modifiedTime) return true
+      if (seen.status === 'failed') return (seen.reader ?? 1) < READER_VERSION
+      const isStatement = !!seen.importId && s.statements.some(x => x.id === seen.importId)
+      return isStatement && (seen.reader ?? 1) < STATEMENT_READER
     })
     .sort((a, b) => a.modifiedTime.localeCompare(b.modifiedTime))
 }
@@ -78,7 +84,7 @@ export function applyStatement(s: AppState, file: SyncFile, parsed: Parsed, acco
   return {
     ...s, transactions, statements, assets,
     accounts: { ...s.accounts, [key]: { name: account.name, assetId } },
-    driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'imported', importId } },
+    driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'imported', importId, reader: READER_VERSION } },
   }
 }
 

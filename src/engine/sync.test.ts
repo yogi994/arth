@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { emptyState } from '../types'
 import type { Parsed, Txn } from './statement'
-import { applyStatement, defaultAccountName, keyOf, markFailed, pendingFiles } from './sync'
+import { applyStatement, defaultAccountName, keyOf, markFailed, markHandled, pendingFiles } from './sync'
 import type { SyncFile } from './sync'
 
 const txn = (id: string, date: string, amount: number, balance: number): Txn =>
@@ -26,6 +26,15 @@ describe('pendingFiles', () => {
     ]
     expect(pendingFiles(files, s).map(f => f.id)).toEqual(['a', 'b', 'sheet'])
     expect(pendingFiles([file('done', '2026-12-05T00:00:00Z')], s).map(f => f.id)).toEqual(['done'])
+  })
+  it('reads bank statements from the older reader once more, then not again', () => {
+    let s = applyStatement(emptyState(), file('st'), parsed([txn('1', '2026-10-01', -100, 900)]), { name: 'A' }, 'imp1', 'd')
+    s = { ...s, driveFiles: { ...s.driveFiles, st: { ...s.driveFiles.st, reader: undefined } } } // as saved by the old reader
+    s = markHandled(s, file('old-holdings'), 'older report')
+    expect(pendingFiles([file('st'), { ...file('old-holdings'), name: 'h.xlsx' }], s).map(f => f.id)).toEqual(['st'])
+    s = applyStatement(s, file('st'), parsed([txn('1', '2026-10-01', -100, 900), txn('2', '2026-11-03', -50, 850)]), s.accounts['HDFC Bank|1234'], 'imp2', 'd')
+    expect(s.transactions.map(t => t.id)).toEqual(['1', '2'])
+    expect(pendingFiles([file('st')], s)).toEqual([])
   })
 })
 
