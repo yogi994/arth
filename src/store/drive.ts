@@ -48,6 +48,23 @@ declare global { interface Window { google?: Gis } }
 
 let token: string | null = null
 let expiresAt = 0
+
+// The access token is kept on the device until it expires (about an hour), so reopening the
+// app (which iOS does often for home-screen apps) doesn't ask for Google sign-in again.
+// It's only a Drive pass; the data itself stays encrypted in Drive behind the passcode.
+const TOKEN_KEY = 'arth.google-session'
+function saveSession() {
+  try { if (token) localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, expiresAt })); else localStorage.removeItem(TOKEN_KEY) } catch { /* private mode: memory only */ }
+}
+/** Picks up a still-valid Google session saved by an earlier visit. True if there was one. */
+export function restoreSession(): boolean {
+  try {
+    const j = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as { token?: string; expiresAt?: number } | null
+    if (j?.token && j.expiresAt && Date.now() < j.expiresAt) { token = j.token; expiresAt = j.expiresAt; return true }
+    localStorage.removeItem(TOKEN_KEY)
+  } catch { /* unreadable: ignore */ }
+  return false
+}
 let client: TokenClient | null = null
 let pending: { res: () => void; rej: (e: Error) => void } | null = null
 let gisLoad: Promise<void> | null = null
@@ -77,6 +94,7 @@ function tokenClient(): TokenClient {
       if (r.access_token) {
         token = r.access_token
         expiresAt = Date.now() + ((r.expires_in ?? 3600) - 60) * 1000
+        saveSession()
         p?.res()
       } else p?.rej(new Error(r.error_description || r.error || 'Google sign-in failed.'))
     },
@@ -102,6 +120,7 @@ export function signIn(): Promise<void> {
 export function signOut() {
   if (token) window.google?.accounts.oauth2.revoke(token)
   token = null; expiresAt = 0
+  saveSession()
 }
 
 export const signedIn = () => !!token && Date.now() < expiresAt
@@ -111,7 +130,7 @@ export const signedIn = () => !!token && Date.now() < expiresAt
 async function call(url: string, init: RequestInit = {}): Promise<Response> {
   if (!signedIn()) throw new AuthNeeded()
   const r = await fetch(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` } })
-  if (r.status === 401) { token = null; throw new AuthNeeded() }
+  if (r.status === 401) { token = null; saveSession(); throw new AuthNeeded() }
   if (!r.ok) {
     let msg = `Google Drive error ${r.status}`
     try { msg = (await r.json()).error?.message ?? msg } catch { /* not JSON */ }

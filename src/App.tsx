@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { totals } from './engine/finance'
-import { AuthNeeded, CLIENT_ID, Conflict, ensureLayout, forgetVault, loadGis, readVault, signIn, signOut, writeVault } from './store/drive'
+import { AuthNeeded, CLIENT_ID, Conflict, ensureLayout, forgetVault, loadGis, readVault, restoreSession, signIn, signOut, writeVault } from './store/drive'
 import type { Layout } from './store/drive'
 import { Vault } from './store/vault'
 import { emptyState } from './types'
@@ -14,7 +14,6 @@ import { Lock } from './ui/Lock'
 import { Plan } from './ui/Plan'
 import { Settings } from './ui/Settings'
 
-const AUTO_LOCK_MS = 5 * 60 * 1000
 
 /** Record at most one net-worth snapshot per day (keeps the latest value of the day). */
 function withSnapshot(s: AppState): AppState {
@@ -42,7 +41,8 @@ export default function App() {
     read: () => readVault(layout.current!),
     write: text => writeVault(layout.current!, text),
   }))
-  const [phase, setPhase] = useState<Phase>('signin')
+  // A Google session saved by an earlier visit skips the sign-in screen.
+  const [phase, setPhase] = useState<Phase>(() => (restoreSession() ? 'connecting' : 'signin'))
   const [state, setState] = useState<AppState | null>(null)
   const [tab, setTab] = useState<Tab>('home')
   const [saveErr, setSaveErr] = useState<Error | null>(null)
@@ -52,8 +52,21 @@ export default function App() {
 
   useEffect(() => { loadGis().catch(() => { /* shown when the user taps Sign in */ }) }, [])
 
+  // Resuming a saved session: open the Arth folder without the Google popup.
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (phase !== 'connecting' || resumed.current) return
+    resumed.current = true
+    openDrive().catch(e => { if (e instanceof AuthNeeded) signOut(); setPhase('signin') })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   async function connect() {
     await signIn()
+    await openDrive()
+  }
+
+  async function openDrive() {
     setPhase('connecting')
     try {
       layout.current = await ensureLayout()
@@ -82,11 +95,12 @@ export default function App() {
     if (unsaved.current) flush()
   }
 
-  // Auto-lock after 5 minutes without taps, or after 5 minutes in the background.
+  // Auto-lock after N minutes (Settings, default 5) without taps or in the background.
+  const lockMs = (state?.prefs?.autoLockMin ?? 5) * 60_000
   useEffect(() => {
     if (phase !== 'open') return
     const touch = () => { lastActive.current = Date.now() }
-    const check = () => { if (Date.now() - lastActive.current > AUTO_LOCK_MS) lock() }
+    const check = () => { if (Date.now() - lastActive.current > lockMs) lock() }
     const onVis = () => { if (document.hidden) flush(); else check() }
     touch()
     const evs = ['pointerdown', 'keydown', 'scroll'] as const
@@ -94,7 +108,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVis)
     const t = window.setInterval(check, 30_000)
     return () => { evs.forEach(e => window.removeEventListener(e, touch)); document.removeEventListener('visibilitychange', onVis); window.clearInterval(t) }
-  }, [phase, lock, flush])
+  }, [phase, lock, flush, lockMs])
 
   // Warn before closing the page with changes still on their way to Drive.
   useEffect(() => {
@@ -188,7 +202,7 @@ function SignIn({ onConnect }: { onConnect: () => Promise<void> }) {
       <div className="lock-card">
         <div className="logo" aria-hidden>₹</div>
         <h1>Arth</h1>
-        <p className="muted">Your data lives in your own Google Drive, in an <b>Arth</b> folder. Nothing is kept on this phone.</p>
+        <p className="muted">Your data lives in your own Google Drive, in an <b>Arth</b> folder. None of it is kept on this phone.</p>
         {!CLIENT_ID && <p className="error">Google sign-in isn't configured for this copy of Arth.</p>}
         {err && <p className="error" role="alert">{err}</p>}
         <button className="primary" disabled={busy || !CLIENT_ID} onClick={async () => {

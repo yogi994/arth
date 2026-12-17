@@ -80,7 +80,14 @@ export interface AppState {
   pdfPasswords: string[]
   /** Capital gains reports (Groww / Zerodha) read from Drive. */
   gains: GainsImport[]
+  prefs: Prefs
 }
+
+export interface Prefs {
+  /** Minutes without taps (or in the background) before Arth asks for the passcode again. */
+  autoLockMin: number
+}
+export const AUTO_LOCK_CHOICES = [5, 15, 30] as const
 
 export interface GainsImport extends GainsSource { driveFileId?: string }
 
@@ -111,7 +118,7 @@ export interface StatementImport {
 export const migrate = (s: AppState): AppState => ({
   ...s, transactions: s.transactions ?? [], statements: s.statements ?? [],
   driveFiles: s.driveFiles ?? {}, accounts: s.accounts ?? {}, pdfPasswords: s.pdfPasswords ?? [],
-  gains: s.gains ?? [],
+  gains: s.gains ?? [], prefs: s.prefs ?? { autoLockMin: 5 },
 })
 
 export const ASSET_META: Record<AssetType, { label: string; cls: AssetClass; liquid: boolean }> = {
@@ -147,5 +154,5 @@ export const emptyState = (): AppState => ({
     taxRegime: 'new', taxSlabPct: 30,
   },
   assets: [], loans: [], goals: [], snapshots: [], transactions: [], statements: [],
-  driveFiles: {}, accounts: {}, pdfPasswords: [], gains: [],
+  driveFiles: {}, accounts: {}, pdfPasswords: [], gains: [], prefs: { autoLockMin: 5 },
 })

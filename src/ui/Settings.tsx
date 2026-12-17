@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { AUTO_LOCK_CHOICES } from '../types'
 import type { AppState, Profile } from '../types'
 import { Field, Num, Toggle } from './common'
 
@@ -41,7 +42,12 @@ export function Settings({ s, update, onLock, onExport, onChangePass, onDisconne
 
       <section className="card form">
         <h3>Security & backup</h3>
-        <p className="small muted">Your data is encrypted (AES-256) with your passcode and saved as <b>Arth/_Arth app/vault.arth</b> in your Google Drive. Nothing is kept on this phone. Arth locks itself after 5 minutes of no use.</p>
+        <p className="small muted">Your data is encrypted (AES-256) with your passcode and saved as <b>Arth/_Arth app/vault.arth</b> in your Google Drive. Only a Google sign-in pass is kept on this phone, for up to an hour, so reopening Arth doesn't ask you to sign in again. Sign out of Google below to remove it.</p>
+        <Field label="Lock after" hint="Minutes without taps, or with Arth in the background, before the passcode is needed again.">
+          <select value={s.prefs.autoLockMin} onChange={e => update(st => ({ ...st, prefs: { ...st.prefs, autoLockMin: Number(e.target.value) } }))}>
+            {AUTO_LOCK_CHOICES.map(m => <option key={m} value={m}>{m} minutes</option>)}
+          </select>
+        </Field>
         <a className="button" href={driveUrl} target="_blank" rel="noreferrer">Open Arth folder in Drive</a>
         <button onClick={onLock}>Lock now</button>
         <button onClick={onExport}>Download an encrypted backup</button>
