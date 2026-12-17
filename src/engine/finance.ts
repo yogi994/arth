@@ -211,7 +211,7 @@ export function surplusPlan(s: AppState, extra: number): { steps: PlanStep[]; no
     const t = take(r.loan.outstanding)
     const imp = prepaymentImpact(r.loan, t)
     steps.push({ kind: 'loan', title: `Prepay ${r.loan.name}`, amount: t,
-      detail: `${r.effRate.toFixed(1)}% effective. Saves about ₹${fmt(imp.interestSaved)} interest${isFinite(imp.monthsSaved) && imp.monthsSaved ? ` and ${imp.monthsSaved} EMIs` : ''}.` })
+      detail: `${r.effRate.toFixed(1)}% effective. Saves about ₹${fmt(imp.interestSaved)} interest${isFinite(imp.monthsSaved) && imp.monthsSaved ? ` and ${imp.monthsSaved} EMIs (${yearsMonths(imp.monthsSaved)} sooner)` : ''}.` })
   }
 
   // 3. Near-term goals (< 3 yrs)
@@ -291,3 +291,15 @@ export function fmt(n: number): string {
   return Math.round(n).toLocaleString('en-IN')
 }
 export const inr = (n: number) => (n < 0 ? `−₹${fmt(-n)}` : `₹${fmt(n)}`)
+
+/** 234 → "19 yr 6 mo", 24 → "2 yr", 8 → "8 mo". */
+export function yearsMonths(months: number): string {
+  const m = Math.max(0, Math.round(months)), y = Math.floor(m / 12), r = m % 12
+  return [y ? `${y} yr` : '', r || !y ? `${r} mo` : ''].filter(Boolean).join(' ')
+}
+
+/** The month the last EMI falls in, counting from `from` (default today): "Jun 2046". */
+export function endMonth(months: number, from = new Date()): string {
+  const d = new Date(from.getFullYear(), from.getMonth() + Math.max(0, Math.round(months)), 1)
+  return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+}

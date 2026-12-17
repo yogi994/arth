@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ASSUME, emergencyFund, inr, monthlySurplus, rankLoans, surplusPlan } from '../engine/finance'
+import { ASSUME, emergencyFund, inr, monthlySurplus, rankLoans, surplusPlan, yearsMonths } from '../engine/finance'
 import type { Layout } from '../store/drive'
 import type { AppState } from '../types'
 import { Bar, Empty, Num } from './common'
@@ -48,11 +48,11 @@ export function Plan({ s, update, layout }: { s: AppState; update: (fn: (s: AppS
                   <span className={`pill ${VERDICT[r.verdict].tone}`}>{VERDICT[r.verdict].label}</span>
                 </div>
                 <div className="small">
-                  {r.loan.rate}%{r.effNote ? <> → <b>{r.effRate.toFixed(1)}%</b> {r.effNote}</> : ''} · {inr(r.loan.outstanding)} outstanding
+                  {r.loan.rate}%{r.effNote ? <> → <b>{r.effRate.toFixed(1)}%</b> {r.effNote}</> : ''} · {inr(r.loan.outstanding)} outstanding{r.loan.monthsLeft ? ` · ${yearsMonths(r.loan.monthsLeft)} left` : ''}
                 </div>
                 <p className="small muted">{r.why}</p>
                 {r.impact100k.prepay > 0 && isFinite(r.impact100k.interestSaved) && (
-                  <p className="small">Prepaying {inr(r.impact100k.prepay)} saves <b className="good">{inr(r.impact100k.interestSaved)}</b> interest{r.impact100k.monthsSaved ? ` and ${r.impact100k.monthsSaved} EMIs` : ''}.</p>
+                  <p className="small">Prepaying {inr(r.impact100k.prepay)} saves <b className="good">{inr(r.impact100k.interestSaved)}</b> interest{r.impact100k.monthsSaved ? ` and ${r.impact100k.monthsSaved} EMIs (${yearsMonths(r.impact100k.monthsSaved)} sooner)` : ''}.</p>
                 )}
               </li>
             ))}

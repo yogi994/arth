@@ -84,3 +84,14 @@ describe('goals', () => {
     expect(p.where).toMatch(/equity/)
   })
 })
+
+describe('loan tenure labels', () => {
+  it('shows months as years and months', async () => {
+    const { yearsMonths, endMonth } = await import('./finance')
+    expect(yearsMonths(234)).toBe('19 yr 6 mo')
+    expect(yearsMonths(24)).toBe('2 yr')
+    expect(yearsMonths(8)).toBe('8 mo')
+    expect(yearsMonths(0)).toBe('0 mo')
+    expect(endMonth(18, new Date(2026, 11, 17))).toMatch(/Jun.*2028/)
+  })
+})

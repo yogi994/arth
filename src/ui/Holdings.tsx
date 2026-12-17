@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { assetXirr, inr, totals } from '../engine/finance'
+import { assetXirr, endMonth, inr, totals, yearsMonths } from '../engine/finance'
 import { ASSET_META, LOAN_LABEL } from '../types'
 import type { AppState, Asset, AssetType, CashFlow, Loan, LoanType } from '../types'
 import { Empty, Field, Num, Sheet, today, uid } from './common'
@@ -75,7 +75,9 @@ function LoanForm({ initial, onSave, onDelete, onClose }: { initial: Loan; onSav
         <Field label="Outstanding (₹)"><Num value={l.outstanding} onChange={v => set({ outstanding: v })} /></Field>
         <Field label="Interest rate (yearly)"><Num value={l.rate} onChange={v => set({ rate: v })} suffix="%" /></Field>
         <Field label="EMI (₹ per month)" hint={l.type === 'credit_card' ? 'Amount you pay each month' : undefined}><Num value={l.emi} onChange={v => set({ emi: v })} /></Field>
-        <Field label="Months left"><Num value={l.monthsLeft} onChange={v => set({ monthsLeft: v })} /></Field>
+        <Field label="Months left" hint={l.monthsLeft > 0 ? `${yearsMonths(l.monthsLeft)} · last EMI around ${endMonth(l.monthsLeft)}` : 'Remaining EMIs, from the repayment schedule.'}>
+          <Num value={l.monthsLeft} onChange={v => set({ monthsLeft: v })} />
+        </Field>
         <Field label="Prepayment penalty" hint="Floating-rate home loans usually have none."><Num value={l.prepayPenaltyPct} onChange={v => set({ prepayPenaltyPct: v })} suffix="%" /></Field>
         <div className="row gap end">
           {onDelete && <button type="button" className="danger" onClick={onDelete}>Delete</button>}
@@ -137,7 +139,7 @@ export function Holdings({ s, update, layout }: { s: AppState; update: Update; l
             {s.loans.map(l => (
               <li key={l.id} onClick={() => setEditL(l)} className="tap">
                 <div><b>{l.name}</b><span className="muted small">{LOAN_LABEL[l.type]} · {l.rate}% · EMI {inr(l.emi)}</span></div>
-                <div className="right"><b className="bad">{inr(l.outstanding)}</b><span className="muted small">{l.monthsLeft ? `${l.monthsLeft} months left` : ''}</span></div>
+                <div className="right"><b className="bad">{inr(l.outstanding)}</b><span className="muted small">{l.monthsLeft ? `${yearsMonths(l.monthsLeft)} left · ends ${endMonth(l.monthsLeft)}` : ''}</span></div>
               </li>
             ))}
           </ul>
