@@ -50,3 +50,16 @@ describe('cash flow', () => {
     expect(out).toMatch(/Eating out & delivery was ₹12,000 in November, 200% above your usual ₹4,000/)
   })
 })
+
+describe('filters and chart order', () => {
+  it('narrows months by account and range, and keeps category order from all data', async () => {
+    const { monthsFor, categoryOrder, byPayee, accountsOf } = await import('./cashflow')
+    const two = [...txns, t('2026-10-15', -9000, 'shopping', 'UPI-AMAZON-x'), { ...t('2026-11-15', -700, 'food', 'UPI-SWIGGY-y'), account: 'HSBC' }]
+    expect(accountsOf(two)).toEqual(['HDFC', 'HSBC'])
+    expect(monthsFor(two, { account: 'HDFC', from: '2026-11' }).months.map(m => m.month)).toEqual(['2026-11'])
+    expect(monthsFor(two, {}).months.map(m => m.month)).toEqual(['2026-10', '2026-11'])
+    expect(categoryOrder(two).slice(0, 3)).toEqual(['rent', 'food', 'shopping'])
+    const g = byPayee(two, x => x.category === 'food')
+    expect(g[0]).toMatchObject({ name: 'SWIGGY', total: 16700 })
+  })
+})

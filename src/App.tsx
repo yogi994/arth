@@ -175,7 +175,7 @@ export default function App() {
         </div>
       )}
       <main>
-        {tab === 'home' && <Home s={state} go={setTab} />}
+        {tab === 'home' && <Home s={state} go={setTab} update={update} />}
         {tab === 'holdings' && <Holdings s={state} update={update} layout={drive} />}
         {tab === 'plan' && <Plan s={state} update={update} layout={drive} />}
         {tab === 'goals' && <Goals s={state} update={update} />}

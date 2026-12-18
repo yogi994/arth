@@ -76,7 +76,7 @@ export function average(ms: Month[]): Month | null {
 /** Payee name from a narration: "UPI-SWIGGY-swiggy@icici-…" → "SWIGGY". */
 export function payee(desc: string): string {
   const d = desc.toUpperCase()
-  const upi = d.match(/UPI[-/ ](?:DR[-/ ]|CR[-/ ])?(?:\d{6,}[-/ ])?([A-Z][A-Z0-9 .&]{2,30}?)(?:[-/@ ]|$)/)
+  const upi = d.match(/UPI[-/ ](?:DR[-/ ]|CR[-/ ])?(?:\d{6,}[-/ ])?([A-Z][A-Z0-9 .&]{2,30}?)\s*(?:[-/@]|$)/)
   if (upi) return upi[1].trim()
   const ach = d.match(/(?:ACH|NACH|ECS)[- ]?D?[- ]+([A-Z][A-Z0-9 .&]{2,30}?)(?:[-/]|$)/)
   if (ach) return ach[1].trim()
@@ -131,4 +131,44 @@ export function notes(ms: Month[]): string[] {
     if (last.spent > prev.spent * 1.25 && last.spent - prev.spent > 5000) out.push(`Spending in ${monthName(last.month)} was ${inr(last.spent - prev.spent)} higher than usual.`)
   }
   return out
+}
+
+// ---------- filters & chart series ----------
+
+export interface Filter { from?: string; to?: string; account?: string }   // from / to: "2026-04"
+
+export const accountsOf = (txns: Txn[]) => [...new Set(txns.map(t => t.account))].sort()
+
+export const SPENDING = (c: TxnCategory) => ['essential', 'other'].includes(CATEGORY_META[c].kind)
+
+/** Months to show: whole months of statements, narrowed to the account and month range. */
+export function monthsFor(txns: Txn[], f: Filter): { months: Month[]; txns: Txn[] } {
+  const inAcct = f.account ? txns.filter(t => t.account === f.account) : txns
+  const months = fullMonths(monthly(inAcct), inAcct).filter(m => (!f.from || m.month >= f.from) && (!f.to || m.month <= f.to))
+  const keep = new Set(months.map(m => m.month))
+  return { months, txns: inAcct.filter(t => keep.has(t.date.slice(0, 7))) }
+}
+
+/**
+ * Spending categories in a fixed order (biggest over all your statements first), so each
+ * keeps its colour whatever the filters show.
+ */
+export function categoryOrder(txns: Txn[]): TxnCategory[] {
+  const tot = new Map<TxnCategory, number>()
+  for (const t of txns) if (t.amount < 0 && SPENDING(t.category)) tot.set(t.category, (tot.get(t.category) ?? 0) - t.amount)
+  return [...tot].sort((a, b) => b[1] - a[1]).map(([c]) => c)
+}
+
+/** Transactions behind one category (or payee), newest first, grouped by payee. */
+export function byPayee(txns: Txn[], pick: (t: Txn) => boolean) {
+  const map = new Map<string, { name: string; total: number; txns: Txn[] }>()
+  for (const t of txns) {
+    if (!pick(t)) continue
+    const name = payee(t.desc)
+    const g = map.get(name) ?? { name, total: 0, txns: [] }
+    g.total += Math.abs(t.amount); g.txns.push(t)
+    map.set(name, g)
+  }
+  for (const g of map.values()) g.txns.sort((a, b) => b.date.localeCompare(a.date))
+  return [...map.values()].sort((a, b) => b.total - a.total)
 }

@@ -4,6 +4,9 @@
 import type { AppState } from '../types'
 import type { Txn } from './statement'
 import { categoryWith } from './salary'
+import { payee } from './cashflow'
+import { CATEGORY_META } from './statement'
+import type { TxnCategory } from './statement'
 
 const DAY = 86400000
 
@@ -22,13 +25,25 @@ export function pairTransfers(txns: Txn[]): Set<string> {
   return paired
 }
 
+/** A correction applies only where it makes sense: income categories to credits, spending to debits. */
+export function ruleFits(rule: TxnCategory, amount: number) {
+  const kind = CATEGORY_META[rule].kind
+  if (kind === 'skip') return true
+  return kind === 'income' ? amount > 0 : amount < 0
+}
+
 /**
- * Files every transaction afresh: employer credits as salary, then both sides of a transfer
- * between your own accounts as "Own-account transfer", which no total counts.
+ * Files every transaction afresh: your payee corrections first, then employer credits as
+ * salary, then both sides of a transfer between your own accounts as "Own-account
+ * transfer", which no total counts.
  */
 export function applyCategories(s: AppState): AppState {
   const employers = s.prefs?.employers ?? []
-  const base = s.transactions.map(t => ({ t, category: categoryWith(t, employers) }))
+  const rules = s.prefs?.payeeRules ?? {}
+  const base = s.transactions.map(t => {
+    const rule = rules[payee(t.desc)]
+    return { t, category: rule && ruleFits(rule, t.amount) ? rule : categoryWith(t, employers) }
+  })
   const own = pairTransfers(base.filter(x => x.category !== 'self').map(x => ({ ...x.t, category: x.category })))
   let changed = false
   const transactions = base.map(({ t, category }) => {

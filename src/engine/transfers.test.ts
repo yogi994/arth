@@ -38,3 +38,19 @@ describe('transfers between your own accounts', () => {
     expect(nov.moved).toBe(70000)
   })
 })
+
+describe('payee corrections', () => {
+  it('re-files every payment to a payee, only where the direction fits', () => {
+    const tx: Txn[] = [
+      t('a', 'HDFC', '2026-10-03', -800, 'UPI-RAMESH KUMAR-ramesh@okicici-1'),
+      t('b', 'HDFC', '2026-11-03', -650, 'UPI-RAMESH KUMAR-ramesh@okicici-2'),
+      t('c', 'HDFC', '2026-11-09', 300, 'UPI-RAMESH KUMAR-ramesh@okicici-3'),   // he paid back: a credit
+      t('d', 'HDFC', '2026-11-10', -5000, 'UPI-MOM-mom@okaxis'),
+    ]
+    let s = applyCategories({ ...emptyState(), transactions: tx })
+    expect(s.transactions.map(x => x.category)).toEqual(['transfer_out', 'transfer_out', 'transfer_in', 'transfer_out'])
+    s = applyCategories({ ...s, prefs: { ...s.prefs, payeeRules: { 'RAMESH KUMAR': 'groceries', MOM: 'self' } } })
+    expect(s.transactions.map(x => x.category)).toEqual(['groceries', 'groceries', 'transfer_in', 'self'])
+    expect(average(monthly(s.transactions.filter(x => x.date >= '2026-11')))!.spent).toBe(650)
+  })
+})

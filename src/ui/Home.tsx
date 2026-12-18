@@ -49,7 +49,7 @@ function Spending({ s }: { s: AppState }) {
   )
 }
 
-export function Home({ s, go }: { s: AppState; go: (t: Tab) => void }) {
+export function Home({ s, go, update }: { s: AppState; go: (t: Tab) => void; update: (fn: (s: AppState) => AppState) => void }) {
   const t = totals(s)
   const ef = emergencyFund(s)
   const cash = monthlySurplus(s)
@@ -139,7 +139,7 @@ export function Home({ s, go }: { s: AppState; go: (t: Tab) => void }) {
         </section>
       )}
 
-      <CashflowCard s={s} />
+      <CashflowCard s={s} update={update} />
       <Spending s={s} />
     </div>
   )
