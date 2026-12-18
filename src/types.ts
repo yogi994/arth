@@ -1,6 +1,7 @@
 import type { GainsSource } from './engine/capgains'
 import type { OrdersReport } from './engine/orders'
 import type { Property } from './engine/property'
+import type { BreakSettings } from './engine/careerBreak'
 import type { TxnCategory } from './engine/statement'
 import type { Txn } from './engine/statement'
 
@@ -101,6 +102,8 @@ export interface Prefs {
   employers?: string[]
   /** Your corrections, by payee name (as payee() reads it): "RAMESH KUMAR" → groceries, "MOM" → self… */
   payeeRules?: Record<string, TxnCategory>
+  /** Career break planner settings (Plan tab). */
+  careerBreak?: BreakSettings
 }
 export const AUTO_LOCK_CHOICES = [5, 15, 30] as const
 

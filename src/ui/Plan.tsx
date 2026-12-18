@@ -5,6 +5,7 @@ import type { Layout } from '../store/drive'
 import type { AppState } from '../types'
 import { Bar, Empty, Num } from './common'
 import { GainsCard } from './Gains'
+import { CareerBreak } from './CareerBreak'
 
 const VERDICT = {
   close_first: { label: 'Close first', tone: 'bad' },
@@ -86,7 +87,9 @@ export function Plan({ s, update, layout }: { s: AppState; update: (fn: (s: AppS
         )}
       </section>
 
-      <GainsCard s={s} update={update} layout={layout} n={4} />
+      <CareerBreak s={s} update={update} />
+
+      <GainsCard s={s} update={update} layout={layout} n={5} />
 
       <details className="card assumptions">
         <summary>Assumptions used</summary>

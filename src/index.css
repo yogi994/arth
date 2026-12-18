@@ -185,3 +185,11 @@ details summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .txns .desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
 .update-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 8px; }
+
+/* Career break planner */
+.kv-hero { margin: 8px 0 4px; display: grid; gap: 6px; }
+.chart .band { fill: var(--line); opacity: .45; }
+.band-swatch { background: var(--line); opacity: .8; }
+.card h4 { margin: 16px 0 6px; font-size: 15px; }
+.tbl .muted-row td { color: var(--muted); }
+details summary { cursor: pointer; margin: 8px 0; }
