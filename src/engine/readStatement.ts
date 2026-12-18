@@ -35,7 +35,8 @@ async function readPdf(file: File, password?: string): Promise<string[][]> {
   }
   if (!items.length) {
     // A picture of a statement (HSBC sends these): read it with OCR, on this device.
-    try { items.push(...await ocrPages(doc)) } finally { await task.destroy() }
+    try { items.push(...await withTimeout(ocrPages(doc), 4 * 60_000, 'Reading this scanned PDF took too long. Try again on a laptop, or download the statement as Excel/CSV.')) }
+    finally { await task.destroy() }
     if (!items.length) throw new Error('No readable text in this PDF, even with OCR. Download the statement again from net banking as Excel or CSV and put that in Drive instead.')
     return itemsToRows(items)
   }
@@ -52,7 +53,11 @@ async function readPdf(file: File, password?: string): Promise<string[][]> {
 async function ocrPages(doc: any): Promise<TextItem[]> {
   const { createWorker } = await import('tesseract.js')
   const base = new URL('ocr/', document.baseURI).href
-  const worker = await createWorker('eng', 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: true })
+  // Needs 'wasm-unsafe-eval' in the page's script-src: without it the engine never starts.
+  const worker = await createWorker('eng', 1, {
+    workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: true,
+    errorHandler: (e: unknown) => console.error('OCR', e),
+  })
   const items: TextItem[] = []
   try {
     for (let p = 1; p <= doc.numPages; p++) {
@@ -71,6 +76,11 @@ async function ocrPages(doc: any): Promise<TextItem[]> {
     }
   } finally { await worker.terminate() }
   return items
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let t: ReturnType<typeof setTimeout>
+  return Promise.race([p, new Promise<T>((_, reject) => { t = setTimeout(() => reject(new Error(message)), ms) })]).finally(() => clearTimeout(t))
 }
 
 export const isSpreadsheetName = (name: string) => /\.(xlsx?|xlsm|ods)$/i.test(name)
