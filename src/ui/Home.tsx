@@ -1,3 +1,4 @@
+import { profileOf } from '../engine/cashflow'
 import { emergencyFund, inr, monthlySurplus, portfolioXirr, rankLoans, totals } from '../engine/finance'
 import { withOrderFlows } from '../engine/orders'
 import { withoutHome } from '../engine/property'
@@ -57,7 +58,8 @@ export function Home({ s, go, update }: { s: AppState; go: (t: Tab) => void; upd
   const xr = portfolioXirr(withOrderFlows(s))
   const nh = withoutHome(s)
   const topLoan = loans.find(l => l.verdict === 'close_first' || l.verdict === 'prepay')
-  const profileMissing = !s.profile.monthlyIncome || !s.profile.essentialExpenses
+  const prof = profileOf(s)
+  const profileMissing = !prof.monthlyIncome || !prof.essentialExpenses
 
   if (!s.assets.length && !s.loans.length) {
     return (
@@ -128,8 +130,8 @@ export function Home({ s, go, update }: { s: AppState; go: (t: Tab) => void; upd
         <section className="card tap" onClick={() => go('plan')}>
           <h3>Monthly cash flow</h3>
           <ul className="kv">
-            <li><span>Take-home income</span><b>{inr(s.profile.monthlyIncome)}</b></li>
-            <li><span>Expenses</span><b>−{inr(s.profile.essentialExpenses + s.profile.otherExpenses)}</b></li>
+            <li><span>Take-home income</span><b>{inr(prof.monthlyIncome)}</b></li>
+            <li><span>Expenses</span><b>−{inr(prof.essentialExpenses + prof.otherExpenses)}</b></li>
             <li><span>EMIs</span><b>−{inr(cash.emis)}</b></li>
             <li className="total"><span>Left to invest</span><b className={cash.surplus >= 0 ? 'good' : 'bad'}>{inr(cash.surplus)}</b></li>
           </ul>

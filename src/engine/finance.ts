@@ -1,4 +1,5 @@
 import { ASSET_META, CLASS_LABEL, LOAN_LABEL } from '../types'
+import { profileOf } from './cashflow'
 import type { AppState, Asset, AssetClass, CashFlow, Goal, Loan, Profile } from '../types'
 
 // ---- Assumptions (shown in the app so the advice is transparent) ----
@@ -66,7 +67,7 @@ export function portfolioXirr(assets: Asset[], today = new Date()): number | nul
 
 // ---------------- Emergency fund ----------------
 export function emergencyFund(s: AppState) {
-  const p = s.profile
+  const p = profileOf(s)
   const emis = sum(s.loans.filter(l => l.type !== 'credit_card').map(l => l.emi))
   const monthlyNeed = p.essentialExpenses + emis
   const reasons: string[] = ['6 months is the base for a salaried person']
@@ -275,7 +276,7 @@ export function surplusPlan(s: AppState, extra: number): { steps: PlanStep[]; no
 }
 
 export function monthlySurplus(s: AppState) {
-  const p = s.profile
+  const p = profileOf(s)
   const emis = sum(s.loans.map(l => l.emi))
   return { emis, surplus: p.monthlyIncome - p.essentialExpenses - p.otherExpenses - emis,
     savingsRate: p.monthlyIncome ? ((p.monthlyIncome - p.essentialExpenses - p.otherExpenses - emis) / p.monthlyIncome) * 100 : 0,

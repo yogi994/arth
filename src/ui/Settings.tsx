@@ -3,6 +3,7 @@ import { AUTO_LOCK_CHOICES } from '../types'
 import type { AppState, Profile } from '../types'
 import { salaryGuesses, shortEmployer } from '../engine/salary'
 import { applyCategories } from '../engine/transfers'
+import { fromStatements } from '../engine/cashflow'
 import { inr } from '../engine/finance'
 import { Field, Num, Toggle } from './common'
 
@@ -22,17 +23,28 @@ export function Settings({ s, update, onLock, onExport, onChangePass, onDisconne
   const addEmployer = (name: string) => { const n = name.trim(); if (n && !employers.some(e => e.toLowerCase() === n.toLowerCase())) setEmployers([...employers, n]); setEmp('') }
   const guesses = salaryGuesses(s.transactions, employers)
   const salaryCount = s.transactions.filter(t => t.category === 'salary').length
+  const st = fromStatements(s.transactions)
+  const fmtN = (n: number) => n.toLocaleString('en-IN')
+  const mon = (ym: string) => new Date(ym + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+  /** Hint under a money box: where its number comes from. */
+  const auto = (k: 'monthlyIncome' | 'essentialExpenses' | 'otherExpenses', v: number | undefined, what: string) =>
+    v === undefined ? what : p[k] ? `${what} You typed this; empty the box to use ${inr(v)} from your statements.` : `${what} Using ${inr(v)} from your statements.`
 
   return (
     <div className="stack">
       <section className="card form">
         <h3>About you</h3>
         <Field label="Age"><Num value={p.age} onChange={v => set({ age: v })} /></Field>
-        <Field label="Monthly take-home income (₹)"><Num value={p.monthlyIncome} onChange={v => set({ monthlyIncome: v })} /></Field>
-        <Field label="Essential monthly expenses (₹)" hint="Rent, groceries, bills, school fees, insurance premiums. Exclude EMIs (added from your loans).">
-          <Num value={p.essentialExpenses} onChange={v => set({ essentialExpenses: v })} />
+        {st && <p className="small muted">From your bank statements: average of {st.months} full month{st.months === 1 ? '' : 's'}, {mon(st.from)} – {mon(st.to)}. Leave a box empty to use it; type a number only to override.</p>}
+        <Field label="Monthly take-home income (₹)" hint={auto('monthlyIncome', st?.income, 'Salary credits.')}>
+          <Num value={p.monthlyIncome} placeholder={st ? fmtN(st.income) : undefined} onChange={v => set({ monthlyIncome: v })} />
         </Field>
-        <Field label="Other monthly spending (₹)" hint="Eating out, shopping, travel, subscriptions."><Num value={p.otherExpenses} onChange={v => set({ otherExpenses: v })} /></Field>
+        <Field label="Essential monthly expenses (₹)" hint={auto('essentialExpenses', st?.essential, 'Rent, groceries, bills, school fees, insurance premiums. EMIs are added from your loans.')}>
+          <Num value={p.essentialExpenses} placeholder={st ? fmtN(st.essential) : undefined} onChange={v => set({ essentialExpenses: v })} />
+        </Field>
+        <Field label="Other monthly spending (₹)" hint={auto('otherExpenses', st?.other, 'Eating out, shopping, travel, day-to-day account top-ups, card bills.')}>
+          <Num value={p.otherExpenses} placeholder={st ? fmtN(st.other) : undefined} onChange={v => set({ otherExpenses: v })} />
+        </Field>
         <Field label="People who depend on your income"><Num value={p.dependents} onChange={v => set({ dependents: v })} /></Field>
         <Field label="Salary comes from" hint={`Companies you've worked for. Credits from them in your bank statements count as salary, even when the bank doesn't write "SALARY". ${salaryCount} salary credits found so far.`}>
           <div className="checks">

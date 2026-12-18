@@ -87,3 +87,16 @@ describe('one-off payments', () => {
     expect(m.net).toBe(295000)
   })
 })
+
+describe('profile from statements', () => {
+  it('fills blank income and expenses from full months, and a typed number wins', async () => {
+    const { profileOf } = await import('./cashflow')
+    const tx = (date: string, amount: number, category: TxnCategory): Txn => ({ id: date + amount, date, desc: 'X', amount, category, account: 'A' })
+    const transactions = ['2026-08', '2026-09'].flatMap(m => [tx(`${m}-01`, 300000, 'salary'), tx(`${m}-02`, -30000, 'rent'), tx(`${m}-10`, -40000, 'daily'), tx(`${m}-28`, -80000, 'emi')])
+    const profile = { age: 32, monthlyIncome: 0, essentialExpenses: 0, otherExpenses: 50000, dependents: 0, incomeStable: true, hasHealthInsurance: true, hasTermInsurance: true, taxRegime: 'new' as const, taxSlabPct: 30 }
+    const p = profileOf({ profile, transactions })
+    expect(p.monthlyIncome).toBe(300000)
+    expect(p.essentialExpenses).toBe(30000)
+    expect(p.otherExpenses).toBe(50000)
+  })
+})

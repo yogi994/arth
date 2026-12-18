@@ -2,6 +2,7 @@
 // a few plain-language notes. Own-account transfers and refunds are left out.
 import type { Txn, TxnCategory } from './statement'
 import { CATEGORY_META } from './statement'
+import type { AppState, Profile } from '../types'
 
 export interface Month {
   month: string        // "2026-11"
@@ -211,4 +212,25 @@ export function topUps(txns: Txn[]) {
     perDay: spanDays ? spent / spanDays : null,
     perMonth: [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([month, total]) => ({ month, total })),
   }
+}
+
+/**
+ * Monthly income and spending from bank statements: averages of the last six full months.
+ * Income is salary (or all money in, when no salary is recognised). EMIs are left out:
+ * Arth adds them from your loans. Spending to your day-to-day account and card bills count as "other".
+ */
+export function fromStatements(txns: Txn[], lastN = 6): { income: number; essential: number; other: number; months: number; from: string; to: string } | null {
+  const ms = fullMonths(monthly(txns), txns).slice(-lastN)
+  const a = average(ms)
+  if (!a) return null
+  return { income: Math.round(a.salary || a.earned), essential: Math.round(a.essential), other: Math.round(a.other), months: ms.length, from: ms[0].month, to: ms.at(-1)!.month }
+}
+
+/** The profile with blank income / expense fields filled in from bank statements. A number you type wins. */
+export function profileOf(s: Pick<AppState, 'profile' | 'transactions'>): Profile {
+  const p = s.profile
+  if (p.monthlyIncome && p.essentialExpenses && p.otherExpenses) return p
+  const st = fromStatements(s.transactions ?? [])
+  if (!st) return p
+  return { ...p, monthlyIncome: p.monthlyIncome || st.income, essentialExpenses: p.essentialExpenses || st.essential, otherExpenses: p.otherExpenses || st.other }
 }

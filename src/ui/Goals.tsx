@@ -1,3 +1,4 @@
+import { profileOf } from '../engine/cashflow'
 import { useState } from 'react'
 import { goalPlan, inr, monthlySurplus, sum } from '../engine/finance'
 import type { AppState, Goal } from '../types'
@@ -38,7 +39,7 @@ export function Goals({ s, update }: { s: AppState; update: Update }) {
         {plans.length === 0 ? <Empty title="No goals yet" body="Add goals like retirement, a car or a home down payment. Arth works out the monthly SIP and where to invest." /> : (
           <>
             <p className="small">You need <b>{inr(totalSip)}/month</b> across all goals.{' '}
-              {s.profile.monthlyIncome > 0 && (totalSip <= cash.surplus
+              {profileOf(s).monthlyIncome > 0 && (totalSip <= cash.surplus
                 ? <span className="good">Your surplus of {inr(cash.surplus)} covers it.</span>
                 : <span className="bad">That's {inr(totalSip - cash.surplus)} more than your monthly surplus: extend dates or trim targets.</span>)}
             </p>

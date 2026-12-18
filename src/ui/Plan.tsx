@@ -1,3 +1,4 @@
+import { profileOf } from '../engine/cashflow'
 import { useState } from 'react'
 import { ASSUME, emergencyFund, inr, monthlySurplus, rankLoans, surplusPlan, yearsMonths } from '../engine/finance'
 import type { Layout } from '../store/drive'
@@ -23,7 +24,7 @@ export function Plan({ s, update, layout }: { s: AppState; update: (fn: (s: AppS
     <div className="stack">
       <section className="card">
         <h3>1 · Emergency fund</h3>
-        {!s.profile.essentialExpenses ? (
+        {!profileOf(s).essentialExpenses ? (
           <p className="muted">Add your essential monthly expenses in Settings to calculate this.</p>
         ) : (
           <>
