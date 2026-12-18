@@ -37,3 +37,4 @@ arth-backup-*.json
 
 # copied from pdfjs-dist at build time
 public/pdfjs
+public/ocr

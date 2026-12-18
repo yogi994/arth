@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categorize, detectAccountNo, itemsToRows, parseAmount, parseCsv, parseDate, parseRows, summarize } from './statement'
+import { PAGE_BREAK, categorize, detectAccountNo, itemsToRows, parseAmount, parseCsv, parseDate, parseRows, summarize } from './statement'
 import type { TextItem } from './statement'
 
 describe('parsers', () => {
@@ -210,3 +210,32 @@ describe('HSBC and header-less downloads', () => {
   })
 })
 
+
+describe('statements with no readable header (OCR)', () => {
+  const rows = [
+    ['HSBC'], ['Account Number', '123-456789-006'], ['[garbled table header]'],
+    ['BALANCE BROUGHT FORWARD', '1,000.00'],
+    ['02Nov2026', 'TRANSFER FROM'], ['ACME TECHNOLOGIES PVT LTD'], ['SALARY NOV', '1,50,000.00', '1,51,000.00'],
+    ['04Nov2026', 'NEFT TO HDFC BANK UPI SWIGGY'], ['2026/11/04 123456 ref', '400.00', '1,50,600.00'],  // a ref that looks like a date mid-block
+    ['UPI ZEPTO'], ['ref 99', '600.00', '1,50,000.00'],                                  // second txn under the same date
+    [PAGE_BREAK], ['HSBC'], ['Page 2'],
+    ['|07Nov2026', 'ATM WDL'], ['2,000.00', '1,48,000.00'],
+    ['08Nov2026', 'UPI BLINKIT'], ['1,234.00', '1,47,000.00'],                           // misread: 1,000 off
+    ['09Nov2026', 'UPI AMAZON'], ['500.00', '1,46,500.00'],
+    ['CLOSING BALANCE', '1,46,500.00'],
+  ]
+
+  it('signs each row from the running balance and leaves out rows that do not add up', () => {
+    const p = parseRows(rows)
+    expect(p.bank).toBe('HSBC')
+    expect(p.accountNo).toBe('9006')
+    expect(p.txns.map(t => [t.date, t.amount])).toEqual([
+      ['2026-11-02', 150000], ['2026-11-04', -400], ['2026-11-04', -600], ['2026-11-07', -2000], ['2026-11-09', -500],
+    ])
+    expect(p.txns[0].desc).toBe('TRANSFER FROM ACME TECHNOLOGIES PVT LTD SALARY NOV')
+    expect(p.txns[2].desc).toBe('UPI ZEPTO ref 99')
+    expect(p.txns[1].desc).toMatch(/^NEFT TO HDFC BANK/)
+    expect(p.warnings[0]).toMatch(/^1 transaction didn't add up/)
+    expect(p.closing).toEqual({ date: '2026-11-09', balance: 146500 })
+  })
+})

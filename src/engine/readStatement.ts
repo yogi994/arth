@@ -33,9 +33,44 @@ async function readPdf(file: File, password?: string): Promise<string[][]> {
       items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, page: p })
     }
   }
+  if (!items.length) {
+    // A picture of a statement (HSBC sends these): read it with OCR, on this device.
+    try { items.push(...await ocrPages(doc)) } finally { await task.destroy() }
+    if (!items.length) throw new Error('No readable text in this PDF, even with OCR. Download the statement again from net banking as Excel or CSV and put that in Drive instead.')
+    return itemsToRows(items)
+  }
   await task.destroy()
-  if (!items.length) throw new Error('No readable text in this PDF (it may be a scanned image). Download the statement again from net banking as Excel or CSV, or as a PDF "e-statement", and put that in Drive instead.')
   return itemsToRows(items)
+}
+
+/**
+ * Renders each page and reads it with Tesseract OCR, entirely in the browser. The engine
+ * (~4 MB) and English data (~3 MB) come from Arth's own site, the first time only.
+ * Words on one OCR line share its baseline, so itemsToRows keeps them on one row.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function ocrPages(doc: any): Promise<TextItem[]> {
+  const { createWorker } = await import('tesseract.js')
+  const base = new URL('ocr/', document.baseURI).href
+  const worker = await createWorker('eng', 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, gzip: true })
+  const items: TextItem[] = []
+  try {
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p)
+      const scale = 3 // ~216 dpi: enough for statement print, quick enough on a phone
+      const vp = page.getViewport({ scale })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height)
+      await page.render({ canvasContext: canvas.getContext('2d')!, viewport: vp, canvas }).promise
+      const { data } = await worker.recognize(canvas, {}, { blocks: true })
+      for (const b of data.blocks ?? []) for (const para of b.paragraphs) for (const line of para.lines) {
+        const y = (vp.height - line.bbox.y1) / scale
+        for (const w of line.words) if (w.text.trim()) items.push({ str: w.text, x: w.bbox.x0 / scale, y, w: (w.bbox.x1 - w.bbox.x0) / scale, page: p })
+      }
+      canvas.width = canvas.height = 0
+    }
+  } finally { await worker.terminate() }
+  return items
 }
 
 export const isSpreadsheetName = (name: string) => /\.(xlsx?|xlsm|ods)$/i.test(name)

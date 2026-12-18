@@ -23,9 +23,9 @@ export const isSpreadsheetFile = (f: SyncFile) =>
  * Bumped when Sync learns to read new kinds of file. A file that failed under an older
  * reader is tried once more. 2 = capital gains reports, 3 = Groww stocks P&L report,
  * 4 = holdings reports, 5 = mutual fund order history, 6 = multi-page bank statements,
- * 7 = HSBC dates and header-less CSVs.
+ * 7 = HSBC dates and header-less CSVs, 8 = scanned (picture) PDFs via OCR.
  */
-export const READER_VERSION = 7
+export const READER_VERSION = 8
 
 /** Bank statements read before this reader stopped at HDFC's page-1 footer: read them again once. */
 export const STATEMENT_READER = 6

@@ -267,7 +267,9 @@ export function detectAccountNo(text: string): string | null {
     const digits = m[1].replace(/[^0-9]/g, '')
     if (digits.length >= 4) return digits.slice(-4)
   }
-  return null
+  // HSBC prints the number on its own, as 123-456789-006.
+  const hsbc = text.match(/\b\d{3}-\d{6}-\d{3}\b/)
+  return hsbc ? hsbc[0].replace(/\D/g, '').slice(-4) : null
 }
 
 /** Marks where a new PDF page starts in the rows itemsToRows builds. */
@@ -275,9 +277,87 @@ export const PAGE_BREAK = '\u0000page'
 /** Page furniture printed on every page: never part of a narration. */
 const FOOTER = /closing balance includes|contents of this statement|registered office|page\s*no|statement of account|generated (on|by)|computer generated|does not require.*signature|gstin|hdfc bank limited|state account no|customer id|ifsc|micr|branch (code|address)|nomination|a\/c open date|account (status|type)|^\*/i
 
+/**
+ * Reads a statement with no usable column header by following its running balance, as
+ * HSBC's scanned statements need: "BALANCE BROUGHT FORWARD", then for each transaction a
+ * date line, a few description lines, and a line ending in amount + new balance. Whether the
+ * balance went up or down says if it was a deposit or a withdrawal; a row where neither adds
+ * up (an OCR misread) is left out and reported, never guessed.
+ */
+export function parseByBalance(rows: (string | number)[][], account = 'Bank account'): Omit<Parsed, 'bank' | 'accountNo'> | null {
+  const text = (r: (string | number)[]) => r.map(c => String(c ?? '').trim()).filter(Boolean)
+  const amountsAtEnd = (cells: string[]) => {
+    // Last two cells as amount + balance, e.g. "1,234.00 | 56,789.00" (also both in one cell)
+    const parts = cells.join(' ').split(/\s+/).filter(Boolean)
+    const nums: number[] = []
+    for (let i = parts.length - 1; i >= 0 && nums.length < 2; i--) {
+      const a = parseAmount(parts[i])
+      if (!a || !/[.,]\d{2}$/.test(parts[i].replace(/(cr|dr)$/i, ''))) break
+      nums.unshift(a.sign === -1 ? -a.value : a.value)
+    }
+    return nums.length === 2 ? { amount: Math.abs(nums[0]), balance: nums[1], used: 2 } : null
+  }
+  const dateOnly = (c: string) => c.length <= 12 && !!parseDate(c) && !/\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\S/.test(c)
+  const close = (a: number, b: number) => Math.abs(a - b) < 0.011
+
+  let start = rows.findIndex(r => /balance brought forward|opening balance|b\/f|brought forward/i.test(text(r).join(' ')))
+  if (start < 0) return null
+  const openCells = text(rows[start])
+  let prev: number | null = null
+  for (let i = openCells.length - 1; i >= 0 && prev === null; i--) { const a = parseAmount(openCells[i]); if (a && /\d/.test(openCells[i])) prev = a.sign === -1 ? -a.value : a.value }
+  if (prev === null) return null
+
+  const txns: Txn[] = []
+  const warnings: string[] = []
+  let open: { date: string; desc: string[] } | null = null
+  let skipped = 0, closing: number | null = null
+  for (const r of rows.slice(start + 1)) {
+    if (r[0] === PAGE_BREAK) continue
+    const cells = text(r)
+    if (!cells.length) continue
+    const line = cells.join(' ')
+    if (/closing balance|balance carried forward|carried forward/i.test(line)) {
+      const a = parseAmount(cells.at(-1)!); if (a) closing = a.sign === -1 ? -a.value : a.value
+      break
+    }
+    const first = cells[0].replace(/^[^0-9a-z]+/i, '') // OCR sometimes reads a table rule as "|"
+    if (dateOnly(first)) { open = { date: parseDate(first)!, desc: [] }; cells.shift() }
+    if (!open) continue
+    const amt = amountsAtEnd(cells)
+    const words = amt ? cells.join(' ').split(/\s+/).slice(0, -amt.used).join(' ') : cells.join(' ')
+    if (words && !FOOTER.test(words)) open.desc.push(words)
+    if (!amt) continue
+    let sign: 1 | -1 | 0 = 0
+    if (close(prev + amt.amount, amt.balance)) sign = 1
+    else if (close(prev - amt.amount, amt.balance)) sign = -1
+    if (sign) {
+      const desc = open.desc.join(' ').replace(/\s+/g, ' ').trim()
+      const amount = sign * amt.amount
+      txns.push({ id: txnId(account, open.date, amount, desc, amt.balance), date: open.date, desc, amount, balance: amt.balance, category: categorize(desc, amount), account })
+    } else skipped++
+    prev = amt.balance
+    open = { date: open.date, desc: [] } // more lines under the same date belong to the next transaction
+  }
+  if (!txns.length && !skipped) return { txns: [], warnings: ['No transactions in this statement.'], closing: undefined }
+  if (skipped) warnings.push(`${skipped} transaction${skipped === 1 ? '' : 's'} didn't add up against the running balance (probably misread) and ${skipped === 1 ? 'was' : 'were'} left out. Check them against the statement.`)
+  if (closing !== null && prev !== null && !close(closing, prev)) warnings.push('The closing balance printed on the statement differs from the last balance read.')
+  const last = txns.at(-1)
+  const bal = closing ?? prev
+  return { txns, warnings, closing: last ? { date: last.date, balance: bal } : undefined }
+}
+
 export function parseRows(rows: (string | number)[][], account = 'Bank account'): Parsed {
   const warnings: string[] = []
   const head = findHeader(rows) ?? guessHeader(rows)
+  if (!head) {
+    // No readable header (e.g. a scanned statement read by OCR): follow the running balance.
+    const byBalance = parseByBalance(rows, account)
+    if (byBalance) {
+      // Bank and account from above the transactions only: narrations name other banks.
+      const top = rows.slice(0, Math.max(1, rows.findIndex(r => /balance brought forward|opening balance|brought forward/i.test(r.join(' '))))).map(r => r.join(' ')).join(' ')
+      return { ...byBalance, bank: detectBank(top), accountNo: detectAccountNo(top) }
+    }
+  }
   // Bank and account number come from the page top, not from narrations (an HSBC statement
   // can mention "HDFC BANK" in a transfer). Fall back to the first rows when there's no top.
   const top = head && head.index > 0 ? rows.slice(0, head.index) : rows.slice(0, 40)
