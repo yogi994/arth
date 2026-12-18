@@ -39,7 +39,7 @@ export interface DriveFile { id: string; name: string; mimeType: string; modifie
 // ---------- sign-in (Google Identity Services, token model) ----------
 
 interface TokenResponse { access_token?: string; expires_in?: number; error?: string; error_description?: string }
-interface TokenClient { requestAccessToken(o?: { prompt?: string }): void }
+interface TokenClient { requestAccessToken(o?: { prompt?: string; login_hint?: string }): void }
 interface Gis { accounts: { oauth2: {
   initTokenClient(c: { client_id: string; scope: string; callback: (r: TokenResponse) => void; error_callback?: (e: { type: string }) => void }): TokenClient
   revoke(token: string, done?: () => void): void
@@ -65,6 +65,39 @@ export function restoreSession(): boolean {
   } catch { /* unreadable: ignore */ }
   return false
 }
+
+// Google gives a browser-only app an access token for about an hour, never longer, and no refresh
+// token. So Arth remembers which Google account you use for a week (rolling): within that week it
+// skips the sign-in screen, and the Unlock tap renews Drive access without the account picker.
+const ACCOUNT_KEY = 'arth.google-account'
+const ACCOUNT_DAYS = 7
+interface Account { email?: string; until: number }
+function readAccount(): Account | null {
+  try {
+    const a = JSON.parse(localStorage.getItem(ACCOUNT_KEY) ?? 'null') as Account | null
+    if (a && a.until > Date.now()) return a
+    localStorage.removeItem(ACCOUNT_KEY)
+  } catch { /* unreadable */ }
+  return null
+}
+function writeAccount(a: Account | null) {
+  try { if (a) localStorage.setItem(ACCOUNT_KEY, JSON.stringify(a)); else localStorage.removeItem(ACCOUNT_KEY) } catch { /* private mode */ }
+}
+/** The Google account used in the last week, if any: Arth can reconnect to it with one tap. */
+export const rememberedAccount = (): { email?: string } | null => readAccount()
+
+async function rememberAccount() {
+  const prev = readAccount()
+  let email = prev?.email
+  if (!email) {
+    try {
+      const r = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: `Bearer ${token}` } })
+      if (r.ok) email = (await r.json()).user?.emailAddress
+    } catch { /* offline: the hint is optional */ }
+  }
+  writeAccount({ email, until: Date.now() + ACCOUNT_DAYS * 86_400_000 })
+}
+
 let client: TokenClient | null = null
 let pending: { res: () => void; rej: (e: Error) => void } | null = null
 let gisLoad: Promise<void> | null = null
@@ -95,6 +128,7 @@ function tokenClient(): TokenClient {
         token = r.access_token
         expiresAt = Date.now() + ((r.expires_in ?? 3600) - 60) * 1000
         saveSession()
+        void rememberAccount()
         p?.res()
       } else p?.rej(new Error(r.error_description || r.error || 'Google sign-in failed.'))
     },
@@ -113,15 +147,21 @@ export function signIn(): Promise<void> {
   return new Promise((res, rej) => {
     pending?.rej(new Error('Cancelled'))
     pending = { res, rej }
-    try { tokenClient().requestAccessToken({ prompt: token ? '' : undefined }) } catch (e) { pending = null; rej(e as Error) }
+    // Known account: no picker, no consent screen (Google closes its window by itself).
+    const acct = readAccount()
+    try { tokenClient().requestAccessToken(token || acct ? { prompt: '', login_hint: acct?.email } : {}) } catch (e) { pending = null; rej(e as Error) }
   })
 }
 
+/** Signs out of Google and forgets the account (Settings → Disconnect). */
 export function signOut() {
   if (token) window.google?.accounts.oauth2.revoke(token)
   token = null; expiresAt = 0
-  saveSession()
+  saveSession(); writeAccount(null)
 }
+
+/** Drops an expired or rejected access token but keeps the account for a quick reconnect. */
+export function dropToken() { token = null; expiresAt = 0; saveSession() }
 
 export const signedIn = () => !!token && Date.now() < expiresAt
 

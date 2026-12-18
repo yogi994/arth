@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { totals } from './engine/finance'
-import { AuthNeeded, CLIENT_ID, Conflict, ensureLayout, forgetVault, loadGis, readVault, restoreSession, signIn, signOut, writeVault } from './store/drive'
+import { AuthNeeded, CLIENT_ID, Conflict, dropToken, ensureLayout, forgetVault, loadGis, readVault, rememberedAccount, restoreSession, signIn, signOut, signedIn, writeVault } from './store/drive'
 import type { Layout } from './store/drive'
 import { Vault } from './store/vault'
 import { emptyState } from './types'
@@ -33,7 +33,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'settings', label: 'Settings', icon: '⚙' },
 ]
 
-type Phase = 'signin' | 'connecting' | 'setup' | 'locked' | 'open' | 'restore'
+type Phase = 'signin' | 'resume' | 'connecting' | 'setup' | 'locked' | 'open' | 'restore'
 
 export default function App() {
   const layout = useRef<Layout | null>(null)
@@ -42,8 +42,9 @@ export default function App() {
     read: () => readVault(layout.current!),
     write: text => writeVault(layout.current!, text),
   }))
-  // A Google session saved by an earlier visit skips the sign-in screen.
-  const [phase, setPhase] = useState<Phase>(() => (restoreSession() ? 'connecting' : 'signin'))
+  // A Google session saved by an earlier visit skips the sign-in screen; so does an account
+  // used in the last week (the Unlock tap reconnects to it).
+  const [phase, setPhase] = useState<Phase>(() => (restoreSession() ? 'connecting' : rememberedAccount() ? 'resume' : 'signin'))
   const [state, setState] = useState<AppState | null>(null)
   const [tab, setTab] = useState<Tab>('home')
   const [saveErr, setSaveErr] = useState<Error | null>(null)
@@ -58,9 +59,18 @@ export default function App() {
   useEffect(() => {
     if (phase !== 'connecting' || resumed.current) return
     resumed.current = true
-    openDrive().catch(e => { if (e instanceof AuthNeeded) signOut(); setPhase('signin') })
+    openDrive().catch(e => { if (e instanceof AuthNeeded) dropToken(); setPhase(rememberedAccount() ? 'resume' : 'signin') })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  /** Passcode screen after the hourly Google access lapsed: one tap renews it, opens Drive and unlocks. */
+  async function resumeUnlock(p: string) {
+    await signIn()   // first, while the tap still counts as a tap (it opens Google's window)
+    layout.current = await ensureLayout()
+    setDrive(layout.current)
+    if (!(await vault.load())) { setPhase('setup'); return }
+    await unlock(p)
+  }
 
   async function connect() {
     await signIn()
@@ -95,7 +105,10 @@ export default function App() {
   }, [flush, vault])
 
   async function unlock(p: string) {
+    // Drive access expired while locked: renew it with this tap (needed to save changes).
+    const renew = !signedIn() && rememberedAccount() ? signIn().catch(() => { /* saves will offer Reconnect */ }) : null
     const s = await vault.unlock(p)
+    await renew
     setState(unsaved.current ?? s); setPhase('open')
     if (unsaved.current) flush()
   }
@@ -160,6 +173,7 @@ export default function App() {
   }
 
   if (phase === 'signin') return <SignIn onConnect={connect} />
+  if (phase === 'resume') return <Lock mode="unlock" account={rememberedAccount()?.email} onSubmit={resumeUnlock} onOtherAccount={() => { signOut(); setPhase('signin') }} />
   if (phase === 'connecting') return <div className="lock"><p className="muted">Opening your Arth folder in Google Drive…</p></div>
   if (phase === 'setup') return <Lock mode="setup" onRestore={() => setPhase('restore')}
     onSubmit={async p => { const s = emptyState(); await vault.create(p, s); setState(s); setPhase('open'); setTab('settings') }} />

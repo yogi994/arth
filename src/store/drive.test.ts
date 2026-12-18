@@ -34,4 +34,22 @@ describe('saved Google session', () => {
     expect(store.has('arth.google-session')).toBe(false)
     expect(d.signedIn()).toBe(false)
   })
+
+  it('remembers the Google account for a week, through an expired token, until sign-out', async () => {
+    vi.stubGlobal('window', {})
+    store.set('arth.google-account', JSON.stringify({ email: 'me@example.com', until: Date.now() + 6 * 86_400_000 }))
+    const d = await import('./drive')
+    expect(d.rememberedAccount()?.email).toBe('me@example.com')
+    d.dropToken()
+    expect(d.rememberedAccount()).not.toBeNull()
+    d.signOut()
+    expect(d.rememberedAccount()).toBeNull()
+  })
+
+  it('forgets an account not used for over a week', async () => {
+    store.set('arth.google-account', JSON.stringify({ email: 'me@example.com', until: Date.now() - 1 }))
+    const d = await import('./drive')
+    expect(d.rememberedAccount()).toBeNull()
+    expect(store.has('arth.google-account')).toBe(false)
+  })
 })
