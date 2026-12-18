@@ -29,7 +29,7 @@ export const isSpreadsheetFile = (f: SyncFile) =>
 export const READER_VERSION = 8
 
 /** Bank statements read before this reader stopped at HDFC's page-1 footer: read them again once. */
-export const STATEMENT_READER = 6
+export const STATEMENT_READER = 7
 
 /** Files that are new, were replaced since the last sync, or failed under an older reader. Oldest first. */
 export function pendingFiles(files: SyncFile[], s: AppState): SyncFile[] {

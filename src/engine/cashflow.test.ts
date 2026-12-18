@@ -77,3 +77,13 @@ describe('day-to-day top-ups', () => {
     expect(r.perMonth).toEqual([{ month: '2026-10', total: 35000 }])
   })
 })
+
+describe('one-off payments', () => {
+  it('are kept out of monthly spending and counted on their own', () => {
+    const t = (id: string, amount: number, category: Txn['category']) => ({ id, date: '2026-08-10', desc: id, amount, category, account: 'A' })
+    const [m] = monthly([t('sal', 300000, 'salary'), t('house', -330000, 'oneoff'), t('food', -5000, 'food')])
+    expect(m.spent).toBe(5000)
+    expect(m.oneoff).toBe(330000)
+    expect(m.net).toBe(295000)
+  })
+})

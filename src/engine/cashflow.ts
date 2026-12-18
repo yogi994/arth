@@ -13,13 +13,14 @@ export interface Month {
   spent: number        // essential + other
   emi: number
   invested: number
+  oneoff: number       // big one-off payments (home, registry, interiors): kept out of spending
   moved: number        // moved between your own accounts: not counted anywhere
   net: number          // earned − spent − emi (what was left to save or invest)
   rate: number | null  // net / earned, %
   byCategory: Partial<Record<TxnCategory, number>>
 }
 
-const blank = (month: string): Month => ({ month, salary: 0, otherIn: 0, earned: 0, essential: 0, other: 0, spent: 0, emi: 0, invested: 0, moved: 0, net: 0, rate: null, byCategory: {} })
+const blank = (month: string): Month => ({ month, salary: 0, otherIn: 0, earned: 0, essential: 0, other: 0, spent: 0, emi: 0, invested: 0, oneoff: 0, moved: 0, net: 0, rate: null, byCategory: {} })
 
 export function monthly(txns: Txn[]): Month[] {
   const map = new Map<string, Month>()
@@ -37,6 +38,7 @@ export function monthly(txns: Txn[]): Month[] {
     else if (kind === 'other') m.other += amt
     else if (kind === 'emi') m.emi += amt
     else if (kind === 'invest') m.invested += amt
+    else if (kind === 'oneoff') m.oneoff += amt
     m.byCategory[t.category] = (m.byCategory[t.category] ?? 0) + amt
     map.set(m.month, m)
   }
@@ -66,7 +68,7 @@ export function average(ms: Month[]): Month | null {
   if (!ms.length) return null
   const a = blank('avg')
   for (const m of ms) {
-    for (const k of ['salary', 'otherIn', 'earned', 'essential', 'other', 'spent', 'emi', 'invested', 'moved', 'net'] as const) a[k] += m[k] / ms.length
+    for (const k of ['salary', 'otherIn', 'earned', 'essential', 'other', 'spent', 'emi', 'invested', 'oneoff', 'moved', 'net'] as const) a[k] += m[k] / ms.length
     for (const [c, v] of Object.entries(m.byCategory)) a.byCategory[c as TxnCategory] = (a.byCategory[c as TxnCategory] ?? 0) + v / ms.length
   }
   a.rate = a.earned > 0 ? (a.net / a.earned) * 100 : null

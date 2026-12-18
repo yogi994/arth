@@ -7,7 +7,7 @@ export type TxnCategory =
   | 'salary' | 'interest' | 'refund' | 'transfer_in' | 'other_income'
   | 'rent' | 'groceries' | 'utilities' | 'fuel' | 'transport' | 'medical' | 'insurance' | 'education' | 'fees'
   | 'food' | 'shopping' | 'entertainment' | 'travel' | 'cash' | 'credit_card' | 'transfer_out' | 'daily' | 'other'
-  | 'emi' | 'investment' | 'self'
+  | 'emi' | 'investment' | 'oneoff' | 'self'
 
 export interface Txn {
   id: string
@@ -20,7 +20,7 @@ export interface Txn {
   importId?: string
 }
 
-export const CATEGORY_META: Record<TxnCategory, { label: string; kind: 'income' | 'essential' | 'other' | 'emi' | 'invest' | 'skip' }> = {
+export const CATEGORY_META: Record<TxnCategory, { label: string; kind: 'income' | 'essential' | 'other' | 'emi' | 'invest' | 'oneoff' | 'skip' }> = {
   salary: { label: 'Salary', kind: 'income' },
   interest: { label: 'Interest', kind: 'income' },
   other_income: { label: 'Other income', kind: 'income' },
@@ -46,6 +46,7 @@ export const CATEGORY_META: Record<TxnCategory, { label: string; kind: 'income' 
   other: { label: 'Other spending', kind: 'other' },
   emi: { label: 'Loan EMI', kind: 'emi' },
   investment: { label: 'Investment / SIP', kind: 'invest' },
+  oneoff: { label: 'One-off / home purchase', kind: 'oneoff' },
   self: { label: 'Own-account transfer', kind: 'skip' },
 }
 
@@ -211,7 +212,7 @@ const RULES: [TxnCategory, RegExp][] = [
   ['entertainment', /netflix|prime video|hotstar|spotify|youtube|bookmyshow|pvr|inox|apple\.com|google play|steam|sonyliv|zee5/],
   ['medical', /pharma|medical|chemist|apollo|1mg|netmeds|pharmeasy|hospital|clinic|diagnostic|lab|practo|medplus/],
   ['education', /school|college|university|tuition|coaching|udemy|coursera|byju|unacademy|fees? pay/],
-  ['fees', /charges|chrg|\bfee\b|gst|tds|amc|sms alert|min bal|penalty|income tax|advance tax|tin\/nsdl/],
+  ['fees', /charges|chrg|\bfee\b|\bgst\b|\btds\b|\bamc\b|sms alert|min bal|penalty|income tax|advance tax|tin\/nsdl|cbdt|directorate of treas|egras/],
   ['cash', /\batm\b|cash wdl|cash withdrawal|\bnfs\b|cwdr/],
 ]
 
@@ -276,7 +277,7 @@ export function detectAccountNo(text: string): string | null {
 /** Marks where a new PDF page starts in the rows itemsToRows builds. */
 export const PAGE_BREAK = '\u0000page'
 /** Page furniture printed on every page: never part of a narration. */
-const FOOTER = /closing balance includes|contents of this statement|registered office|page\s*no|statement of account|generated (on|by)|computer generated|does not require.*signature|gstin|hdfc bank limited|state account no|customer id|ifsc|micr|branch (code|address)|nomination|a\/c open date|account (status|type)|^\*/i
+const FOOTER = /closing balance includes|contents of this statement|registered office|page\s*no|statement of account|generated (on|by)|computer generated|does not require.*signature|gstin|gstn\s*:|state account branch|^this statement\.?$|hdfc bank limited|state account no|customer id|ifsc|micr|branch (code|address)|nomination|a\/c open date|account (status|type)|^\*/i
 
 /**
  * Reads a statement with no usable column header by following its running balance, as

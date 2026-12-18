@@ -239,3 +239,19 @@ describe('statements with no readable header (OCR)', () => {
     expect(p.closing).toEqual({ date: '2026-11-09', balance: 146500 })
   })
 })
+
+describe('HDFC page furniture and fee keywords', () => {
+  it('keeps the GSTN footer out of narrations and does not file names containing "amc" as fees', () => {
+    const rows = [
+      ['Date', 'Narration', 'Chq./Ref.No.', 'Value Dt', 'Withdrawal Amt.', 'Deposit Amt.', 'Closing Balance'],
+      ['01/09/26', 'UPI-RAMESH RAMCHANDER', '0000123', '01/09/26', '1,000.00', '', '9,000.00'],
+      ['', 'this statement.', '', '', '', '', ''],
+      ['', 'State account branch GSTN:06AAACH0000H1Z4', '', '', '', '', ''],
+      ['02/09/26', 'GST CHARGES', '0000124', '02/09/26', '18.00', '', '8,982.00'],
+    ]
+    const r = parseRows(rows)
+    expect(r.txns[0].desc).toBe('UPI-RAMESH RAMCHANDER')
+    expect(r.txns[0].category).not.toBe('fees')
+    expect(r.txns[1].category).toBe('fees')
+  })
+})

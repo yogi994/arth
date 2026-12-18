@@ -112,6 +112,7 @@ function CashflowSheet({ s, update, onClose }: { s: AppState; update: Update; on
                 <li><span>Loan EMIs</span><b>{inr(avg.emi)}</b></li>
                 <li><span>Left after spending & EMIs</span><b className={avg.net >= 0 ? 'good' : 'bad'}>{inr(avg.net)}{avg.rate !== null ? ` (${avg.rate.toFixed(0)}% of earning)` : ''}</b></li>
                 <li><span>Of which went into SIPs / investments</span><b>{inr(avg.invested)}</b></li>
+                {avg.oneoff > 0 && <li className="tap" onClick={() => setDetail({ title: 'One-off / home purchase', pick: t => t.category === 'oneoff' && t.amount < 0 })}><span>One-off / home purchase (not in spending)</span><b>{inr(avg.oneoff * ms.length)} in all ›</b></li>}
                 {avg.moved > 0 && <li className="small muted"><span>Moved between your own accounts (not counted)</span><span>{inr(avg.moved)}</span></li>}
               </ul>
             )}
@@ -277,7 +278,7 @@ function barPath(x: number, y: number, w: number, h: number, round: boolean) {
 }
 
 const FILE_AS: TxnCategory[] = ['groceries', 'food', 'shopping', 'rent', 'utilities', 'fuel', 'transport', 'medical', 'insurance', 'education', 'fees',
-  'entertainment', 'travel', 'cash', 'credit_card', 'daily', 'transfer_out', 'other', 'emi', 'investment', 'salary', 'other_income', 'transfer_in', 'refund', 'self']
+  'entertainment', 'travel', 'cash', 'credit_card', 'daily', 'transfer_out', 'other', 'emi', 'investment', 'oneoff', 'salary', 'other_income', 'transfer_in', 'refund', 'self']
 
 /** The transactions behind a category or payee, by payee, with "File as" to correct a payee once for good. */
 function TxnSheet({ s, txns, title, pick, update, onClose }: { s: AppState; txns: Txn[]; title: string; pick: (t: Txn) => boolean; update: Update; onClose: () => void }) {
