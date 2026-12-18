@@ -34,3 +34,6 @@ dist-ssr
 arth-backup-*.json
 .env
 .env.*
+
+# copied from pdfjs-dist at build time
+public/pdfjs

@@ -11,7 +11,12 @@ export class NeedPassword extends Error {
 async function readPdf(file: File, password?: string): Promise<string[][]> {
   const pdfjs = await import('pdfjs-dist')
   pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
-  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), password, useWasm: false })
+  // Character maps and standard fonts: without them some banks' PDFs (HSBC among them) give no text.
+  const base = new URL('pdfjs/', document.baseURI).href
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()), password, useWasm: false,
+    cMapUrl: `${base}cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}standard_fonts/`,
+  })
   let doc
   try { doc = await task.promise } catch (e) {
     if ((e as Error).name === 'PasswordException') {
@@ -29,7 +34,7 @@ async function readPdf(file: File, password?: string): Promise<string[][]> {
     }
   }
   await task.destroy()
-  if (!items.length) throw new Error('This PDF has no text (it may be a scanned image). Download the statement as PDF/Excel from net banking instead.')
+  if (!items.length) throw new Error('No readable text in this PDF (it may be a scanned image). Download the statement again from net banking as Excel or CSV, or as a PDF "e-statement", and put that in Drive instead.')
   return itemsToRows(items)
 }
 
