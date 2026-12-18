@@ -6,7 +6,7 @@
 export type TxnCategory =
   | 'salary' | 'interest' | 'refund' | 'transfer_in' | 'other_income'
   | 'rent' | 'groceries' | 'utilities' | 'fuel' | 'transport' | 'medical' | 'insurance' | 'education' | 'fees'
-  | 'food' | 'shopping' | 'entertainment' | 'travel' | 'cash' | 'credit_card' | 'transfer_out' | 'other'
+  | 'food' | 'shopping' | 'entertainment' | 'travel' | 'cash' | 'credit_card' | 'transfer_out' | 'daily' | 'other'
   | 'emi' | 'investment' | 'self'
 
 export interface Txn {
@@ -42,6 +42,7 @@ export const CATEGORY_META: Record<TxnCategory, { label: string; kind: 'income' 
   cash: { label: 'Cash withdrawal', kind: 'other' },
   credit_card: { label: 'Credit card bill', kind: 'other' },
   transfer_out: { label: 'Money sent', kind: 'other' },
+  daily: { label: 'Day-to-day account top-ups', kind: 'other' },
   other: { label: 'Other spending', kind: 'other' },
   emi: { label: 'Loan EMI', kind: 'emi' },
   investment: { label: 'Investment / SIP', kind: 'invest' },

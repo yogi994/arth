@@ -63,3 +63,17 @@ describe('filters and chart order', () => {
     expect(g[0]).toMatchObject({ name: 'SWIGGY', total: 16700 })
   })
 })
+
+describe('day-to-day top-ups', () => {
+  it('works out how long each top-up lasted and the daily rate', async () => {
+    const { topUps } = await import('./cashflow')
+    const d = (date: string, amount: number) => t(date, amount, 'daily', 'UPI-JOHN DOE-john@sbi')
+    const r = topUps([d('2026-10-01', -10000), d('2026-10-11', -6000), d('2026-10-11', -4000), d('2026-10-31', -15000), t('2026-10-05', -500, 'food', 'UPI-SWIGGY-x')])
+    expect(r.list.map(x => [x.date, x.amount, x.days])).toEqual([['2026-10-01', 10000, 10], ['2026-10-11', 10000, 20], ['2026-10-31', 15000, null]])
+    expect(r.count).toBe(3)
+    expect(r.avgDays).toBe(15)
+    expect(r.perDay).toBe(20000 / 30)
+    expect(r.list[0].to).toBe('JOHN DOE')
+    expect(r.perMonth).toEqual([{ month: '2026-10', total: 35000 }])
+  })
+})

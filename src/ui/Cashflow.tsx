@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { SPENDING, accountsOf, average, byPayee, categoryOrder, fullMonths, monthly, monthsFor, notes, payee, topPayees } from '../engine/cashflow'
+import { SPENDING, accountsOf, average, byPayee, categoryOrder, fullMonths, monthly, monthsFor, notes, payee, topPayees, topUps } from '../engine/cashflow'
 import type { Filter, Month } from '../engine/cashflow'
 import { inr } from '../engine/finance'
 import { CATEGORY_META } from '../engine/statement'
@@ -145,6 +145,8 @@ function CashflowSheet({ s, update, onClose }: { s: AppState; update: Update; on
               </>
             )}
 
+            {(!category || category === 'daily') && <TopUps txns={txns} months={ms.length} />}
+
             {payees.length > 0 && (
               <>
                 <h3>Top payees</h3>
@@ -275,7 +277,7 @@ function barPath(x: number, y: number, w: number, h: number, round: boolean) {
 }
 
 const FILE_AS: TxnCategory[] = ['groceries', 'food', 'shopping', 'rent', 'utilities', 'fuel', 'transport', 'medical', 'insurance', 'education', 'fees',
-  'entertainment', 'travel', 'cash', 'credit_card', 'transfer_out', 'other', 'emi', 'investment', 'salary', 'other_income', 'transfer_in', 'refund', 'self']
+  'entertainment', 'travel', 'cash', 'credit_card', 'daily', 'transfer_out', 'other', 'emi', 'investment', 'salary', 'other_income', 'transfer_in', 'refund', 'self']
 
 /** The transactions behind a category or payee, by payee, with "File as" to correct a payee once for good. */
 function TxnSheet({ s, txns, title, pick, update, onClose }: { s: AppState; txns: Txn[]; title: string; pick: (t: Txn) => boolean; update: Update; onClose: () => void }) {
@@ -311,5 +313,35 @@ function TxnSheet({ s, txns, title, pick, update, onClose }: { s: AppState; txns
         )
       })}
     </Sheet>
+  )
+}
+
+/** How often money went to your day-to-day account, and how long each top-up lasted. */
+function TopUps({ txns, months }: { txns: Txn[]; months: number }) {
+  const t = topUps(txns)
+  if (!t.count) return null
+  return (
+    <section className="topups">
+      <h3>Day-to-day top-ups</h3>
+      <p className="small">
+        {t.count} top-up{t.count === 1 ? '' : 's'} to <b>{[...new Set(t.list.map(x => x.to))].join(', ')}</b>
+        {t.avgDays !== null && <>, about <b>every {Math.round(t.avgDays)} days</b></>}, {inr(t.avgAmount)} on average.
+        {t.perDay !== null && <> That's about <b>{inr(t.perDay)}/day</b>, or {inr(t.perDay * 30.44)}/month of day-to-day spending.</>}
+        {months > 0 && <span className="muted"> Sent in this period: {inr(t.list.reduce((s, x) => s + x.amount, 0) / months)}/month on average.</span>}
+      </p>
+      <table className="tbl">
+        <thead><tr><th>Sent on</th><th>Amount</th><th>Lasted</th><th>Per day</th></tr></thead>
+        <tbody>
+          {[...t.list].reverse().map(x => (
+            <tr key={x.date}>
+              <td>{day(x.date)}</td><td>{inr(x.amount)}</td>
+              <td>{x.days === null ? <span className="muted">still going</span> : `${x.days} day${x.days === 1 ? '' : 's'}`}</td>
+              <td>{x.perDay === null ? '–' : inr(x.perDay)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="fine">"Lasted" is the days until the next top-up. Several top-ups on one day count as one.</p>
+    </section>
   )
 }

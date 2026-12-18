@@ -172,3 +172,41 @@ export function byPayee(txns: Txn[], pick: (t: Txn) => boolean) {
   for (const g of map.values()) g.txns.sort((a, b) => b.date.localeCompare(a.date))
   return [...map.values()].sort((a, b) => b.total - a.total)
 }
+
+// ---------- day-to-day account top-ups ----------
+
+export interface TopUp { date: string; amount: number; to: string; days: number | null; perDay: number | null }
+
+/**
+ * Money sent to the account you spend from day to day (filed as "Day-to-day account top-ups"):
+ * how long each top-up lasted (days until the next one) and what that comes to per day.
+ * Top-ups on the same day are one top-up.
+ */
+export function topUps(txns: Txn[]) {
+  const byDay = new Map<string, { amount: number; to: string }>()
+  for (const t of txns) {
+    if (t.category !== 'daily' || t.amount >= 0) continue
+    const d = byDay.get(t.date) ?? { amount: 0, to: payee(t.desc) }
+    d.amount += -t.amount
+    byDay.set(t.date, d)
+  }
+  const days = [...byDay].sort((a, b) => a[0].localeCompare(b[0]))
+  const list: TopUp[] = days.map(([date, d], i) => {
+    const next = days[i + 1]?.[0]
+    const gap = next ? Math.round((Date.parse(next) - Date.parse(date)) / 86400000) : null
+    return { date, amount: d.amount, to: d.to, days: gap, perDay: gap ? d.amount / gap : null }
+  })
+  const done = list.filter(x => x.days)     // the last one is still being spent
+  const spanDays = done.reduce((s, x) => s + x.days!, 0)
+  const spent = done.reduce((s, x) => s + x.amount, 0)
+  const months = new Map<string, number>()
+  for (const x of list) months.set(x.date.slice(0, 7), (months.get(x.date.slice(0, 7)) ?? 0) + x.amount)
+  return {
+    list,
+    count: list.length,
+    avgAmount: list.length ? list.reduce((s, x) => s + x.amount, 0) / list.length : 0,
+    avgDays: done.length ? spanDays / done.length : null,
+    perDay: spanDays ? spent / spanDays : null,
+    perMonth: [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([month, total]) => ({ month, total })),
+  }
+}
