@@ -1,6 +1,7 @@
 // Pure helpers for "Sync from Drive": which files need reading, and how a parsed
 // statement is applied to the app state. No network or UI here, so it's easy to test.
 import { categoryWith } from './salary'
+import { applyCategories } from './transfers'
 import type { AppState, Asset, BankAccount } from '../types'
 import type { GainsReport } from './capgains'
 import type { OrdersReport } from './orders'
@@ -84,11 +85,11 @@ export function applyStatement(s: AppState, file: SyncFile, parsed: Parsed, acco
     from: sum?.from ?? '', to: sum?.to ?? '', count: fresh.length, importedAt: today,
   }]
 
-  return {
+  return applyCategories({
     ...s, transactions, statements, assets,
     accounts: { ...s.accounts, [key]: { name: account.name, assetId } },
     driveFiles: { ...s.driveFiles, [file.id]: { modifiedTime: file.modifiedTime, status: 'imported', importId, reader: READER_VERSION } },
-  }
+  })
 }
 
 /** Records a file that couldn't be read, so Sync doesn't retry it until it changes. */

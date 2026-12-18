@@ -65,6 +65,7 @@ function CashflowSheet({ s, onClose }: { s: AppState; onClose: () => void }) {
                 <li><span>Loan EMIs</span><b>{inr(avg.emi)}</b></li>
                 <li><span>Left after spending & EMIs</span><b className={avg.net >= 0 ? 'good' : 'bad'}>{inr(avg.net)}{avg.rate !== null ? ` (${avg.rate.toFixed(0)}% of earning)` : ''}</b></li>
                 <li><span>Of which went into SIPs / investments</span><b>{inr(avg.invested)}</b></li>
+                {avg.moved > 0 && <li className="small muted"><span>Moved between your own accounts (not counted)</span><span>{inr(avg.moved)}</span></li>}
               </ul>
 
               {notes(ms).map(n => <p key={n} className="notice small">{n}</p>)}
@@ -95,7 +96,7 @@ function CashflowSheet({ s, onClose }: { s: AppState; onClose: () => void }) {
                   </ul>
                 </>
               )}
-              <p className="fine">Based only on bank accounts you've synced. Spending on a credit card shows up as one "Credit card bill" payment; money moved between your own accounts is left out when Arth can tell.</p>
+              <p className="fine">Based only on bank accounts you've synced. A transfer between two of your accounts (e.g. salary account → spending account) is matched by amount and date and left out, so sync both accounts for the same months. Spending on a credit card shows up as one "Credit card bill" payment; money moved between your own accounts is left out when Arth can tell.</p>
             </>
           )}
         </div>

@@ -13,19 +13,23 @@ export interface Month {
   spent: number        // essential + other
   emi: number
   invested: number
+  moved: number        // moved between your own accounts: not counted anywhere
   net: number          // earned − spent − emi (what was left to save or invest)
   rate: number | null  // net / earned, %
   byCategory: Partial<Record<TxnCategory, number>>
 }
 
-const blank = (month: string): Month => ({ month, salary: 0, otherIn: 0, earned: 0, essential: 0, other: 0, spent: 0, emi: 0, invested: 0, net: 0, rate: null, byCategory: {} })
+const blank = (month: string): Month => ({ month, salary: 0, otherIn: 0, earned: 0, essential: 0, other: 0, spent: 0, emi: 0, invested: 0, moved: 0, net: 0, rate: null, byCategory: {} })
 
 export function monthly(txns: Txn[]): Month[] {
   const map = new Map<string, Month>()
   for (const t of txns) {
     const kind = CATEGORY_META[t.category].kind
-    if (kind === 'skip') continue
     const m = map.get(t.date.slice(0, 7)) ?? blank(t.date.slice(0, 7))
+    if (kind === 'skip') {
+      if (t.category === 'self' && t.amount < 0) { m.moved += -t.amount; map.set(m.month, m) }
+      continue
+    }
     const amt = Math.abs(t.amount)
     if (kind === 'income') { if (t.amount <= 0) continue; if (t.category === 'salary') m.salary += amt; else m.otherIn += amt }
     else if (t.amount >= 0) continue // a credit in a spending category (e.g. reversal) isn't spending
@@ -62,7 +66,7 @@ export function average(ms: Month[]): Month | null {
   if (!ms.length) return null
   const a = blank('avg')
   for (const m of ms) {
-    for (const k of ['salary', 'otherIn', 'earned', 'essential', 'other', 'spent', 'emi', 'invested', 'net'] as const) a[k] += m[k] / ms.length
+    for (const k of ['salary', 'otherIn', 'earned', 'essential', 'other', 'spent', 'emi', 'invested', 'moved', 'net'] as const) a[k] += m[k] / ms.length
     for (const [c, v] of Object.entries(m.byCategory)) a.byCategory[c as TxnCategory] = (a.byCategory[c as TxnCategory] ?? 0) + v / ms.length
   }
   a.rate = a.earned > 0 ? (a.net / a.earned) * 100 : null

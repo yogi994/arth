@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { AUTO_LOCK_CHOICES } from '../types'
 import type { AppState, Profile } from '../types'
-import { applyEmployers, salaryGuesses, shortEmployer } from '../engine/salary'
+import { salaryGuesses, shortEmployer } from '../engine/salary'
+import { applyCategories } from '../engine/transfers'
 import { inr } from '../engine/finance'
 import { Field, Num, Toggle } from './common'
 
@@ -17,7 +18,7 @@ export function Settings({ s, update, onLock, onExport, onChangePass, onDisconne
   const [msg, setMsg] = useState('')
   const [emp, setEmp] = useState('')
   const employers = s.prefs.employers ?? []
-  const setEmployers = (list: string[]) => update(st => applyEmployers({ ...st, prefs: { ...st.prefs, employers: list } }))
+  const setEmployers = (list: string[]) => update(st => applyCategories({ ...st, prefs: { ...st.prefs, employers: list } }))
   const addEmployer = (name: string) => { const n = name.trim(); if (n && !employers.some(e => e.toLowerCase() === n.toLowerCase())) setEmployers([...employers, n]); setEmp('') }
   const guesses = salaryGuesses(s.transactions, employers)
   const salaryCount = s.transactions.filter(t => t.category === 'salary').length

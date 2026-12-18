@@ -1,6 +1,5 @@
 // Salary from your employers: credits whose narration names a company you've worked for are
 // counted as salary, even when the bank doesn't write "SALARY" (e.g. "NEFT CR-…-ACME PVT LTD-…").
-import type { AppState } from '../types'
 import type { Txn, TxnCategory } from './statement'
 import { categorize } from './statement'
 
@@ -15,20 +14,6 @@ export function fromEmployer(desc: string, employers: string[]): boolean {
 export function categoryWith(t: Pick<Txn, 'desc' | 'amount'>, employers: string[]): TxnCategory {
   if (t.amount > 0 && employers.length && fromEmployer(t.desc, employers)) return 'salary'
   return categorize(t.desc, t.amount)
-}
-
-/** Re-files every credit after the employer list changes. Debits are left as they are. */
-export function applyEmployers(s: AppState): AppState {
-  const employers = s.prefs.employers ?? []
-  let changed = false
-  const transactions = s.transactions.map(t => {
-    if (t.amount <= 0) return t
-    const category = categoryWith(t, employers)
-    if (category === t.category) return t
-    changed = true
-    return { ...t, category }
-  })
-  return changed ? { ...s, transactions } : s
 }
 
 const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/
