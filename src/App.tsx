@@ -6,6 +6,7 @@ import { Vault } from './store/vault'
 import { emptyState } from './types'
 import type { AppState } from './types'
 import { today } from './ui/common'
+import { applyUpdate, onUpdateReady, updateReady } from './update'
 import { Goals } from './ui/Goals'
 import { Holdings } from './ui/Holdings'
 import { Home } from './ui/Home'
@@ -74,6 +75,10 @@ export default function App() {
       setPhase(await vault.load() ? 'locked' : 'setup')
     } catch (e) { setPhase('signin'); throw e }
   }
+
+  // A new version waits for a tap: reloading by itself used to interrupt the passcode screen.
+  const [newVersion, setNewVersion] = useState(updateReady)
+  useEffect(() => onUpdateReady(() => setNewVersion(true)), [])
 
   const flush = useCallback(async () => {
     window.clearTimeout(saveTimer.current)
@@ -172,6 +177,12 @@ export default function App() {
           {saveErr instanceof AuthNeeded ? <button className="primary sm" onClick={reconnect}>Reconnect</button>
             : saveErr instanceof Conflict ? <button className="sm" onClick={reload}>Reload</button>
               : <button className="sm" onClick={flush}>Retry</button>}
+        </div>
+      )}
+      {newVersion && (
+        <div className="notice update-bar" role="status">
+          <span className="small">A new version of Arth is ready.</span>
+          <button className="primary sm" onClick={async () => { await flush(); if (!unsaved.current) applyUpdate() }}>Update</button>
         </div>
       )}
       <main>

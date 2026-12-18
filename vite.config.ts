@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',   // never reload by itself: src/update.ts shows an Update bar
       includeAssets: ['favicon.svg', 'icon-180.png'],
       manifest: {
         name: 'Arth – Net worth & money plan',
